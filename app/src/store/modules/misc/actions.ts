@@ -89,6 +89,17 @@ export default {
         },
         body: formData,
       });
+      // Success is 201, so test res.ok rather than a specific code. Without
+      // this the error body falls through to the destructure below and the
+      // caller sees an empty filename instead of a failure.
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({} as { message?: string }));
+        throw new Error(
+          res.status === 401
+            ? 'Your session expired. Please log in again.'
+            : body?.message ?? 'File Upload Error'
+        );
+      }
       const resData: UploadedFileData = await res.json();
       const { filename, swaggerFilename } = resData?.files?.[0] ?? {
         filename: '',
