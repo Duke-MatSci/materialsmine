@@ -16,7 +16,9 @@ module.exports = (req, res, next) => {
     decodedToken = decodeToken(req, token);
   } catch (err) {
     deleteUploadedFiles(req);
-    throw errorWriter(req, err, 'isAuth.js', 500);
+    // decodeToken() classifies the failure: 401 when the token itself is at
+    // fault (expired, malformed, bad signature), 500 for anything else.
+    throw errorWriter(req, err, 'isAuth.js', err.statusCode);
   }
   if (!decodedToken) {
     // log.error('isAuth.js(): 401 - decodedToken not found after jwt decode');
