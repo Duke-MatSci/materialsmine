@@ -2026,6 +2026,14 @@ exports.curationETL = async (req, res, next) => {
           // const tmp = path.join(req.env?.FILES_DIRECTORY, `pnc-${id}.xml`); // Not used currently because of the line below
           // const v = await CH.validateXmlAgainstXsd(tmp, xml, xsdUrl);
           const v = { ok: true, errors: [] }; // TODO: XSD validation temporarily disabled
+          // Before enabling this, update the upstream schema
+          // (Duke-MatSci/nanomine-schema, the PNC_schema_031822.xsd that
+          // the Dockerfiles download over schemas/xsd-schema.xsd):
+          // - allow an optional, repeatable `comment` element, last in each
+          //   value type; the builder publishes it as rdfs:comment;
+          // - add the QUDT symbol (°C, s, min, h, d, ...) to each enumerated
+          //   unit type next to the spelling it stands for, so records
+          //   respelled for QUDT unit links stay valid.
           if (!v.ok) {
             try {
               const sniff = await parseStringPromise(xml, {
