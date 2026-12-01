@@ -143,6 +143,19 @@ function writeXmlUnit(node, value, holder, ...relPaths) {
   });
 }
 
+// Adds to node, as rdfs:comment strings after any it holds, the trimmed
+// text of each non-blank comment element of field, the parsed element that
+// holds the value or unit written on node.
+function addXmlComments(node, field) {
+  if (!field || typeof field !== 'object' || Array.isArray(field)) return;
+  const texts = [].concat(pick(field, 'comment') ?? [])
+    .map((c) => (c != null && typeof c === 'object' ? c._ : c))
+    .filter(hasText)
+    .map((t) => String(t).trim());
+  if (!texts.length) return;
+  node['rdfs:comment'] = [...[].concat(node['rdfs:comment'] ?? []), ...texts];
+}
+
 // The log line for a unit issue found at where in the input.
 const unitIssueLine = (source, i, where) =>
   `[${source}] ${i.code} unit ${quoteEach(i.value)} in ${where}: ${i.message}`;
@@ -304,6 +317,7 @@ function buildMatrixComponent(mc, componentId) {
         'sio:SIO_000300': vLit
       };
       writeXmlUnit(sub, u, mw, 'value.unit', 'unit');
+      addXmlComments(sub, mw);
       mwSubAttrs.push(sub);
     });
 
@@ -331,6 +345,7 @@ function buildMatrixComponent(mc, componentId) {
         ...(dLit && { 'sio:SIO_000300': dLit })
       };
       writeXmlUnit(node, u, mcd, 'unit');
+      addXmlComments(node, mcd);
       componentAttrs.push(node);
     }
   }
@@ -357,6 +372,7 @@ function buildMatrixComponent(mc, componentId) {
         ...(vLit && { 'sio:SIO_000300': vLit })
       };
       writeXmlUnit(node, u, mcv, 'FixedValue.value.unit', 'value.unit', 'unit');
+      addXmlComments(node, mcv);
       componentAttrs.push(node);
     }
   }
@@ -385,6 +401,7 @@ function buildMatrixComponent(mc, componentId) {
           'sio:SIO_000300': aLit
         };
         writeXmlUnit(amt, u, mca, 'Amount.unit', 'unit');
+        addXmlComments(amt, pick(mca, 'Amount') ?? mca);
         additiveNode['sio:SIO_000008'] = [amt];
       }
       componentAttrs.push(additiveNode);
@@ -418,6 +435,7 @@ function buildCuringLike(kindType, kindKey, obj, baseId) {
           'sio:SIO_000300': vLit
         };
         writeXmlUnit(node, u, obj, `${key}.unit`);
+        addXmlComments(node, pick(obj, key));
         subAttrs.push(node);
       }
     }
@@ -471,6 +489,7 @@ function buildAdditiveParam(add, baseId) {
       'sio:SIO_000300': vLit
     };
     writeXmlUnit(amt, u, add, 'Amount.unit', 'unit');
+    addXmlComments(amt, pick(add, 'Amount') ?? add);
     node['sio:SIO_000008'] = [amt];
   }
   if (!hasText(text) && !vLit) return hasText(label) ? node : null;
@@ -505,6 +524,7 @@ function buildSolventParam(sol, baseId) {
         'sio:SIO_000300': sAmtLit
       };
       writeXmlUnit(node, sAmtUnit, sol, 'SolventAmount.unit');
+      addXmlComments(node, pick(sol, 'SolventAmount'));
       subAttrs.push(node);
     }
   }
@@ -570,6 +590,7 @@ function buildMixingParam(mix, baseId, rootBaseId, scope = 'MatrixProcessing') {
         'sio:SIO_000300': rpmLit
       };
       writeXmlUnit(node, rpmUnit, mix, 'RPM.unit');
+      addXmlComments(node, pick(mix, 'RPM'));
       subAttrs.push(node);
     }
   }
@@ -587,6 +608,7 @@ function buildMixingParam(mix, baseId, rootBaseId, scope = 'MatrixProcessing') {
         'sio:SIO_000300': tLit
       };
       writeXmlUnit(node, timeUnit, mix, 'Time.unit');
+      addXmlComments(node, pick(mix, 'Time'));
       subAttrs.push(node);
     }
   }
@@ -604,6 +626,7 @@ function buildMixingParam(mix, baseId, rootBaseId, scope = 'MatrixProcessing') {
         'sio:SIO_000300': tLit
       };
       writeXmlUnit(node, tempUnit, mix, 'Temperature.unit');
+      addXmlComments(node, pick(mix, 'Temperature'));
       subAttrs.push(node);
     }
   }
@@ -669,6 +692,7 @@ function buildExtrusionParam(
       'sio:SIO_000300': valLit
     };
     writeXmlUnit(node, uVal, obj, `${key}.unit`);
+    addXmlComments(node, pick(obj, key));
     attrs.push(node);
   };
 
@@ -779,6 +803,7 @@ function buildExtrusionParam(
           'sio:SIO_000300': vLit
         };
         writeXmlUnit(node, u, hz, 'barrelTemperature.unit');
+        addXmlComments(node, hzBarrel);
         hzAttrs.push(node);
       }
     }
@@ -798,6 +823,7 @@ function buildExtrusionParam(
           'sio:SIO_000300': vLit
         };
         writeXmlUnit(node, u, hz, 'lengthOfHeatingZone.unit');
+        addXmlComments(node, hzLen);
         hzAttrs.push(node);
       }
     }
@@ -847,6 +873,7 @@ function buildExtrusionParam(
         'sio:SIO_000300': vLit
       };
       writeXmlUnit(node, u, out, `${field}.unit`);
+      addXmlComments(node, pick(out, field));
       outAttrs.push(node);
     };
 
@@ -1173,11 +1200,13 @@ function buildFillerComposition(pnc, baseId) {
   const addNum = (paths, idSuffix, typeIri) => {
     let v = null;
     let vsource = null;
+    let field = null;
     for (const p of paths) {
       vsource = pick(comp, `${p}.source`);
       const val = pick(comp, `${p}.value`);
       if (val != null) {
         v = val;
+        field = pick(comp, p);
         break;
       }
       const direct = pick(comp, p);
@@ -1191,12 +1220,14 @@ function buildFillerComposition(pnc, baseId) {
     const vsourceLit = litStr(vsource);
 
     const idBase = `${baseId}/Filler/FillerComposition/${idSuffix}`;
-    attrs.push({
+    const node = {
       '@id': uniqId(idBase),
       '@type': typeIri,
       'sio:SIO_000300': vLit,
       ...(vsourceLit && { 'prov:hadPrimarySource': vsourceLit })
-    });
+    };
+    addXmlComments(node, field);
+    attrs.push(node);
   };
 
   // Fraction → Mass / Volume OR direct Mass / Volume
@@ -1282,6 +1313,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
         ...(vLit && { 'sio:SIO_000300': vLit })
       };
       writeXmlUnit(node, u, dens, 'unit');
+      addXmlComments(node, dens);
 
       const ut = pick(dens, 'uncertainty.type');
       const uv = pick(dens, 'uncertainty.value');
@@ -1323,6 +1355,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
       };
 
       writeXmlUnit(node, u, spdItem, 'unit');
+      addXmlComments(node, spdItem);
 
       if (hasText(ut) || hasText(uv)) {
         node['mm:hasUncertainty'] = {
@@ -1353,6 +1386,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
         ...(specLit && { 'sio:SIO_000300': specLit })
       };
       writeXmlUnit(obj, specUnit, sa, 'specific.unit');
+      addXmlComments(obj, pick(sa, 'specific'));
       saNode['mm:hasSpecific'] = obj;
     }
 
@@ -1366,6 +1400,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
         ...(totLit && { 'sio:SIO_000300': totLit })
       };
       writeXmlUnit(obj, totUnit, sa, 'total.unit');
+      addXmlComments(obj, pick(sa, 'total'));
       saNode['mm:hasTotal'] = obj;
     }
 
@@ -1391,6 +1426,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
         ...(vLit && { 'sio:SIO_000300': vLit })
       };
       writeXmlUnit(node, u, par, 'unit');
+      addXmlComments(node, par);
 
       const ut = pick(par, 'uncertainty.type');
       const uv = pick(par, 'uncertainty.value');
@@ -1413,7 +1449,9 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
       '@type': 'mm:NonSpherical'
     };
     const mkDim = (key, propKey) => {
-      const v = pick(nss, `${key}.value`) ?? pick(nss, key);
+      const raw = pick(nss, key);
+      const v =
+        pick(nss, `${key}.value`) ?? (typeof raw === 'object' ? null : raw);
       const u = pick(nss, `${key}.unit`);
       const ut = pick(nss, `${key}.uncertainty.type`);
       const uv = pick(nss, `${key}.uncertainty.value`);
@@ -1424,6 +1462,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
         ...(vLit && { 'sio:SIO_000300': vLit })
       };
       writeXmlUnit(obj, u, nss, `${key}.unit`);
+      addXmlComments(obj, pick(nss, key));
 
       if (hasText(ut) || hasText(uv)) {
         obj['mm:hasUncertainty'] = {
@@ -1564,6 +1603,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
             ...(vLit && { 'sio:SIO_000300': vLit })
           };
           writeXmlUnit(node, u, pd, 'unit');
+          addXmlComments(node, pd);
 
           const ut = pick(pd, 'uncertainty.type');
           const uv = pick(pd, 'uncertainty.value');
@@ -1598,6 +1638,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
             ...(vLit && { 'sio:SIO_000300': vLit })
           };
           writeXmlUnit(node, u, gd, 'unit');
+          addXmlComments(node, gd);
 
           const ut = pick(gd, 'uncertainty.type');
           const uv = pick(gd, 'uncertainty.value');
@@ -1632,6 +1673,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
             ...(vLit && { 'sio:SIO_000300': vLit })
           };
           writeXmlUnit(node, u, pmw, 'unit');
+          addXmlComments(node, pmw);
 
           const ut = pick(pmw, 'uncertainty.type');
           const uv = pick(pmw, 'uncertainty.value');
@@ -1886,6 +1928,7 @@ function buildThermalProperty(propertiesObj, baseId) {
       };
 
       writeXmlUnit(n, unit, nodeObj, ...SCALAR_UNIT_PATHS);
+      addXmlComments(n, nodeObj);
 
       // optional uncertainty (same pattern as GTT)
       const uv = pick(nodeObj, 'uncertainty.value');
@@ -1959,6 +2002,7 @@ function buildThermalProperty(propertiesObj, baseId) {
           };
 
           writeXmlUnit(sub, unit, x, ...SCALAR_UNIT_PATHS);
+          addXmlComments(sub, x);
 
           const uv = pick(x, 'uncertainty.value');
           const ut = pick(x, 'uncertainty.type');
@@ -2071,6 +2115,7 @@ function buildMechanicalProperty(propertiesObj, baseId) {
         };
 
         writeXmlUnit(n, unit, nodeObj, ...SCALAR_UNIT_PATHS);
+        addXmlComments(n, nodeObj);
 
         const uv = pick(nodeObj, 'uncertainty.value');
         const ut = pick(nodeObj, 'uncertainty.type');
