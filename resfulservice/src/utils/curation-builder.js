@@ -143,6 +143,11 @@ function writeXmlUnit(node, value, holder, ...relPaths) {
   });
 }
 
+// The log line for a unit issue found at where in the input.
+const unitIssueLine = (source, i, where) =>
+  `[${source}] ${i.code} unit ${quoteEach(i.value)} in ${where}: ${i.message}`;
+
+/* ------------------------ XML value comments ------------------------ */
 // Adds to node, as rdfs:comment strings after any it holds, the trimmed
 // text of each non-blank comment element of field, the parsed element that
 // holds the value or unit written on node.
@@ -155,10 +160,6 @@ function addXmlComments(node, field) {
   if (!texts.length) return;
   node['rdfs:comment'] = [...[].concat(node['rdfs:comment'] ?? []), ...texts];
 }
-
-// The log line for a unit issue found at where in the input.
-const unitIssueLine = (source, i, where) =>
-  `[${source}] ${i.code} unit ${quoteEach(i.value)} in ${where}: ${i.message}`;
 
 /** ---------- Output context ----------
  * - SIO links are written under their numbered IRIs:
@@ -1449,9 +1450,9 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
       '@type': 'mm:NonSpherical'
     };
     const mkDim = (key, propKey) => {
-      const raw = pick(nss, key);
+      const field = pick(nss, key);
       const v =
-        pick(nss, `${key}.value`) ?? (typeof raw === 'object' ? null : raw);
+        pick(nss, `${key}.value`) ?? (typeof field === 'object' ? null : field);
       const u = pick(nss, `${key}.unit`);
       const ut = pick(nss, `${key}.uncertainty.type`);
       const uv = pick(nss, `${key}.uncertainty.value`);
@@ -1462,7 +1463,7 @@ function buildFillerComponent(fc, fcId, rootBaseId) {
         ...(vLit && { 'sio:SIO_000300': vLit })
       };
       writeXmlUnit(obj, u, nss, `${key}.unit`);
-      addXmlComments(obj, pick(nss, key));
+      addXmlComments(obj, field);
 
       if (hasText(ut) || hasText(uv)) {
         obj['mm:hasUncertainty'] = {
@@ -2077,7 +2078,7 @@ function buildMechanicalProperty(propertiesObj, baseId) {
 
   // ---------- small helpers ----------
 
-  // Build a scalar set under a parent object (value/unit/uncertainty + optional dataset), with indexing.
+  // Build a scalar set under a parent object (value/unit/uncertainty/comment + optional dataset), with indexing.
   // - parentObj: object containing the scalar leaf/leaves
   // - key: path of the leaf inside parentObj
   // - typePair: [parentTypeIri, specificTypeIri] e.g. ['mm:TensileProperty','mm:TensileModulus']
