@@ -79,7 +79,7 @@ export function targetPlotHeight(
 
 /**
  * Figure width in px below which the legend moves under the plot. A legend on the right takes
- * roughly 160-210 px, so below about 720 px it leaves the curves less room than a shorter
+ * roughly 160-210 px, so below about 720 px it leaves the curves less room than the same-width
  * figure with the legend below.
  */
 export const NARROW_WIDTH = 720;
