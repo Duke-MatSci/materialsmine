@@ -171,9 +171,8 @@ const findQuery = async (query: string | string[]) => {
 
 // Lifecycle
 onMounted(async () => {
-  await store.dispatch('ns/fetchNsData');
-  if (namespace.value) await findQuery(namespace.value);
-
+  // Registered before the data loads, so that leaving the page during the
+  // fetch still finds them in place for onBeforeUnmount to remove.
   nextTick(() => {
     if (getBody.value) {
       getBody.value.addEventListener('scroll', adjustHeader);
@@ -181,6 +180,9 @@ onMounted(async () => {
     // A narrower or wider window can change the answer without a scroll.
     window.addEventListener('resize', adjustHeader);
   });
+
+  await store.dispatch('ns/fetchNsData');
+  if (namespace.value) await findQuery(namespace.value);
 });
 
 onBeforeUnmount(() => {
