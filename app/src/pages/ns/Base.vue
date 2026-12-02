@@ -99,6 +99,7 @@ import Spinner from '@/components/Spinner.vue';
 import Classes from '@/pages/ns/Classes.vue';
 import Home from '@/pages/ns/Home.vue';
 import { HEADER_ROUTES } from '@/modules/nav-routes';
+import { nextHeaderHidden, HEADER_OFFSET } from '@/composables/useHeaderAutoHide';
 
 const store = useStore();
 const route = useRoute();
@@ -137,20 +138,24 @@ const toggleMenuVisibility = (): void => {
   menuVisible.value = !menuVisible.value;
 };
 
-const hideHeaderView = computed(() => ({ top: `-${74}px` }));
+const hideHeaderView = computed(() => ({ top: `-${HEADER_OFFSET}px` }));
 const transition = computed(() => ({ transition: `all ${0.2}s linear` }));
 
+// Slides the toolbar up out of view once the content has scrolled down, and
+// pulls the content up into the room it leaves. nextHeaderHidden decides when,
+// so that hiding can never shrink the scroll range enough to bring it back.
 const adjustHeader = () => {
-  const bodyElement = getBody.value as HTMLElement;
-  const scrollHeight = bodyElement?.scrollTop || 0;
-  if (window.innerWidth < 650) return;
-  showTop.value = !(scrollHeight > 100);
-  const offset = scrollHeight > 100 ? '-74px' : '0px';
-  if (bodyElement) {
-    bodyElement.style.position = 'relative';
-    bodyElement.style.marginTop = offset;
-    bodyElement.style.paddingBottom = offset;
-  }
+  const bodyElement = getBody.value as HTMLElement | null;
+  if (!bodyElement) return;
+  const hidden = nextHeaderHidden({
+    hidden: !showTop.value,
+    scrollTop: bodyElement.scrollTop,
+    scrollRange: bodyElement.scrollHeight - bodyElement.clientHeight,
+    viewportWidth: window.innerWidth,
+  });
+  showTop.value = !hidden;
+  bodyElement.style.position = 'relative';
+  bodyElement.style.marginTop = hidden ? `-${HEADER_OFFSET}px` : '0px';
 };
 
 const findQuery = async (query: string | string[]) => {
@@ -173,6 +178,8 @@ onMounted(async () => {
     if (getBody.value) {
       getBody.value.addEventListener('scroll', adjustHeader);
     }
+    // A narrower or wider window can change the answer without a scroll.
+    window.addEventListener('resize', adjustHeader);
   });
 });
 
@@ -180,6 +187,7 @@ onBeforeUnmount(() => {
   if (getBody.value) {
     getBody.value.removeEventListener('scroll', adjustHeader);
   }
+  window.removeEventListener('resize', adjustHeader);
 });
 
 // Watchers
