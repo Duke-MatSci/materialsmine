@@ -108,10 +108,11 @@ def _stamp_notice(figs, text: str) -> None:
     right edge keeps that from shifting the whole block sideways as a user drags
     the sliders.
 
-    The captions ride inside the figures, so to_json carries them to the browser
-    with no frontend work. The MARGIN does need help getting there: PlotlyView
-    imposes its own layout on every chart, so it merges the server's margin over
-    its defaults specifically to let the headroom below survive the trip.
+    The captions ride inside the figures, so a figure drawn on its own (a kaleido
+    export, plotly's HTML) shows them as placed here. The browser does not:
+    PlotlyView lifts every caption with this name out of the figure, shows it
+    as page text that wraps with the column, and sets the top margin back to
+    _NOTICE_TOP_MARGIN. The rows and margin growth here matter only outside it.
 
     Each caption is tagged with a name so the row count sees only these: plotly
     express has already put the facet titles in layout.annotations.
@@ -242,8 +243,9 @@ def _place_tan_delta_axis(fig) -> None:
 
     The offset can only be given in paper units — a fraction of the plot width —
     while the labels it has to clear are a fixed pixel width, so the gap closes
-    as the figure narrows. 1.10 keeps them apart down to roughly a 500px figure,
-    which covers every width PlotlyView asks for on a desktop viewport.
+    as the figure narrows. 1.10 keeps them apart down to roughly a 500px figure.
+    PlotlyView moves the legend under any figure narrower than 720px, so in the
+    browser this offset only ever meets wider ones.
 
     Parameters:
         fig: Two-facet Figure whose second column is tan delta.
