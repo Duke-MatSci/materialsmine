@@ -51,3 +51,28 @@ export function splitChart(chart: any): { data: any[]; layout: any; notices: str
     .map((s) => groupNoticeParts(String(s.text ?? '')));
   return { data: chart?.data ?? [], layout: freedLayout, notices };
 }
+
+/** Plot-area height over plot-area width, so a wider chart grows taller with it. */
+export const PLOT_AREA_RATIO = 0.6;
+
+/** The shortest plot area in px; below it the curves are too cramped to read. */
+export const MIN_PLOT_AREA_HEIGHT = 260;
+
+/** The largest share of the window height the plot area and its vertical margins may fill. */
+export const MAX_FIGURE_VIEWPORT_FRACTION = 0.7;
+
+/**
+ * Height of a Tri-VE plot area in px: PLOT_AREA_RATIO of its width, capped so the whole figure
+ * fits in MAX_FIGURE_VIEWPORT_FRACTION of the window, and never below MIN_PLOT_AREA_HEIGHT.
+ *
+ * The floor wins over the cap, because in a very short window scrolling beats an unreadable
+ * plot. The result is not rounded; callers round the figure height they set.
+ */
+export function targetPlotHeight(
+  plotWidth: number,
+  verticalMargins: number,
+  viewportHeight: number
+): number {
+  const cap = MAX_FIGURE_VIEWPORT_FRACTION * viewportHeight - verticalMargins;
+  return Math.max(MIN_PLOT_AREA_HEIGHT, Math.min(PLOT_AREA_RATIO * plotWidth, cap));
+}
