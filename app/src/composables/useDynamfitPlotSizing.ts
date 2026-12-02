@@ -146,6 +146,15 @@ export function buildLayout(base: any, width: number, viewportHeight: number): a
  */
 export const HEIGHT_TOLERANCE_PX = 2;
 
+/**
+ * The most height corrections to apply after one draw. A legend below the plot widens the bottom
+ * margin again each time the plot grows, so it takes two in practice; the cap stops a loop.
+ */
+export const MAX_HEIGHT_PASSES = 3;
+
+/** Quiet time in ms before a resize redraws, so dragging a window edge redraws once. */
+export const RESIZE_DEBOUNCE_MS = 150;
+
 /** A Plotly relayout update for the figure height, and the legend y when the legend is below. */
 export type HeightCorrection = { height: number; 'legend.y'?: number };
 
