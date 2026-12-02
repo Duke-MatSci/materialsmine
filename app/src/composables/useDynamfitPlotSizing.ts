@@ -13,3 +13,37 @@ export function groupNoticeParts(text: string): string[] {
   }
   return groups.map((group, i) => (i < groups.length - 1 ? `${group}\u00a0|` : group));
 }
+
+/** The name the server gives the gray stamps it draws above a Tri-VE figure. */
+export const NOTICE_NAME = 'figure-notice';
+
+/**
+ * Top margin for a figure whose stamps were lifted out: with them gone it needs only the
+ * headroom it has with none, for facet titles and the modebar.
+ */
+export const NOTICE_FREE_TOP_MARGIN = 60;
+
+export const DEFAULT_MARGIN = { t: 40, b: 40, l: 40, r: 40 };
+
+/**
+ * Separate a Plotly figure from the server's stamps, which the page shows as HTML text that
+ * wraps instead of fixed annotations that overflow a narrow chart.
+ *
+ * Returns the figure without the stamps, its top margin freed of the room they needed, and the
+ * stamps top row first, each grouped with groupNoticeParts. The input chart is not changed.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function splitChart(chart: any): { data: any[]; layout: any; notices: string[][] } {
+  const layout = chart?.layout ?? {};
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const annotations: any[] | undefined = layout.annotations;
+  const stamps = (annotations ?? []).filter((a) => a?.name === NOTICE_NAME);
+  const margin = { ...DEFAULT_MARGIN, ...layout.margin };
+  if (stamps.length) margin.t = NOTICE_FREE_TOP_MARGIN;
+  const result = { ...layout, margin };
+  if (annotations) result.annotations = annotations.filter((a) => a?.name !== NOTICE_NAME);
+  const notices = [...stamps]
+    .sort((a, b) => (b.y ?? 0) - (a.y ?? 0))
+    .map((s) => groupNoticeParts(String(s.text ?? '')));
+  return { data: chart?.data ?? [], layout: result, notices };
+}
