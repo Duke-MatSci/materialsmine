@@ -76,3 +76,54 @@ export function targetPlotHeight(
   const cap = MAX_FIGURE_VIEWPORT_FRACTION * viewportHeight - verticalMargins;
   return Math.max(MIN_PLOT_AREA_HEIGHT, Math.min(PLOT_AREA_RATIO * plotWidth, cap));
 }
+
+/**
+ * Figure width in px below which the legend moves under the plot. A legend on the right takes
+ * roughly 160-210 px, so below about 720 px it leaves the curves less room than a shorter
+ * figure with the legend below.
+ */
+export const NARROW_WIDTH = 720;
+
+/** Room in px under the plot area for the tick labels and the x-axis title above a legend. */
+export const LEGEND_DROP_PX = 64;
+
+/**
+ * Plotly's uirevision for every draw. It stays constant so a redraw on resize keeps the user's
+ * zoom; a new chart still starts fresh because the component calls newPlot for it.
+ */
+export const PLOT_UIREVISION = 'plotly-view';
+
+/**
+ * The Plotly layout for one draw of a Tri-VE figure at a width in px: sized so its plot area
+ * gets targetPlotHeight, with the legend under the plot below NARROW_WIDTH.
+ *
+ * Returns a deep copy, because Plotly writes into the layout it draws. The base is plain JSON.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function buildLayout(base: any, width: number, viewportHeight: number): any {
+  const layout = JSON.parse(JSON.stringify(base));
+  const margin = { ...DEFAULT_MARGIN, ...layout.margin };
+  const plotHeight = targetPlotHeight(
+    width - margin.l - margin.r,
+    margin.t + margin.b,
+    viewportHeight
+  );
+  Object.assign(layout, {
+    autosize: false,
+    uirevision: PLOT_UIREVISION,
+    width,
+    height: Math.round(plotHeight + margin.t + margin.b),
+  });
+  if (width < NARROW_WIDTH) {
+    layout.legend = {
+      ...layout.legend,
+      orientation: 'h',
+      x: 0,
+      xanchor: 'left',
+      yanchor: 'top',
+      // Legend y is in plot-area fractions, so a fixed px gap scales with the area's height.
+      y: -LEGEND_DROP_PX / plotHeight,
+    };
+  }
+  return layout;
+}
