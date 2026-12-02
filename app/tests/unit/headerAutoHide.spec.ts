@@ -66,6 +66,25 @@ describe('nextHeaderHidden', () => {
         nextHeaderHidden({ hidden: true, scrollTop: 70, scrollRange: 300, viewportWidth: WIDE })
       ).toBe(true);
     });
+
+    it('shows when the page shrinks to a range of exactly 100 while it is hidden', () => {
+      // The guard would never have hidden it on this page, so it must not stay hidden on it.
+      expect(
+        nextHeaderHidden({ hidden: true, scrollTop: 80, scrollRange: 100, viewportWidth: WIDE })
+      ).toBe(false);
+    });
+
+    it('shows when the page shrinks well under 100 and clamps scrollTop to the range', () => {
+      expect(
+        nextHeaderHidden({ hidden: true, scrollTop: 60, scrollRange: 60, viewportWidth: WIDE })
+      ).toBe(false);
+    });
+
+    it('stays hidden between 50 and 100 on a range of 101, just over the hide point', () => {
+      expect(
+        nextHeaderHidden({ hidden: true, scrollTop: 80, scrollRange: 101, viewportWidth: WIDE })
+      ).toBe(true);
+    });
   });
 
   describe('reaching the shown header', () => {
