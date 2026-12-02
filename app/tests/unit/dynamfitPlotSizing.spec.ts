@@ -15,6 +15,7 @@ import {
   NARROW_WIDTH,
   LEGEND_DROP_PX,
   PLOT_UIREVISION,
+  heightCorrection,
 } from '@/composables/useDynamfitPlotSizing';
 
 // Undo the grouping: a wrapped line ends in a non-breaking space and a pipe, which reads as the
@@ -390,5 +391,59 @@ describe('buildLayout', () => {
       result.title.text = 'changed';
       expect(layout).toEqual(before);
     }
+  });
+});
+
+describe('heightCorrection', () => {
+  // What Plotly drew for a narrow figure: the legend below pushed the bottom margin to 119 px.
+  // The left and right margins ride along, as they do in _fullLayout._size, and do not count.
+  const drawn = { w: 483, h: 280, t: 60, b: 119, l: 64, r: 40 };
+
+  it('grows the figure by the plot-area shortfall and drops a legend below 64 px under it', () => {
+    // The cap is 0.7 × 800 − 179 = 381, so the plot area wants 0.6 × 483 = 289.8 px.
+    const correction = heightCorrection(drawn, 459, 800, true);
+    expect(correction?.height).toBe(469);
+    expect(correction?.['legend.y']).toBeCloseTo(-64 / 289.8, 6);
+    expect(Object.keys(correction ?? {}).sort()).toEqual(['height', 'legend.y']);
+  });
+
+  it('sets only the height when the legend sits on the right', () => {
+    expect(heightCorrection(drawn, 459, 800, false)).toStrictEqual({ height: 469 });
+  });
+
+  it('shrinks the figure when its plot area came out taller than the window cap allows', () => {
+    // The ratio would ask 0.6 × 700 = 420 px; the cap from the drawn margins is 381 px.
+    const size = { w: 700, h: 400, t: 60, b: 119 };
+    expect(heightCorrection(size, 579, 800, false)).toStrictEqual({ height: 560 });
+    const correction = heightCorrection(size, 579, 800, true);
+    expect(correction?.height).toBe(560);
+    expect(correction?.['legend.y']).toBeCloseTo(-64 / 381, 6);
+  });
+
+  it('grows a narrow plot area to the 260 px floor and places the legend for that height', () => {
+    // The ratio would ask 0.6 × 300 = 180 px, under the floor.
+    const size = { w: 300, h: 200, t: 60, b: 119 };
+    expect(heightCorrection(size, 379, 800, false)).toStrictEqual({ height: 439 });
+    const correction = heightCorrection(size, 379, 800, true);
+    expect(correction?.height).toBe(439);
+    expect(correction?.['legend.y']).toBeCloseTo(-LEGEND_DROP_PX / MIN_PLOT_AREA_HEIGHT, 6);
+  });
+
+  it('reports a plot area within 2 px of its target as settled', () => {
+    // A narrow plot area targets the 260 px floor exactly.
+    for (const h of [258, 259.5, 260, 261, 262]) {
+      for (const legendBelow of [true, false]) {
+        expect(heightCorrection({ w: 300, h, t: 60, b: 119 }, 379, 800, legendBelow)).toBeNull();
+      }
+    }
+  });
+
+  it('corrects a plot area just over 2 px from its target, in either direction', () => {
+    expect(heightCorrection({ w: 300, h: 262.4, t: 60, b: 119 }, 441, 800, false)).toStrictEqual({
+      height: 439,
+    });
+    expect(heightCorrection({ w: 300, h: 257.6, t: 60, b: 119 }, 437, 800, false)).toStrictEqual({
+      height: 439,
+    });
   });
 });
