@@ -1,4 +1,9 @@
 /**
+ * Pure sizing rules for a Tri-VE Plotly figure: lift the server's stamps out of a
+ * chart, size its plot area to the window, and correct the height once Plotly has drawn it.
+ */
+
+/**
  * Split a Tri-VE figure notice on ' | ' into the groups its HTML line may wrap between.
  *
  * Parts pair from the end because a stamp's last part ("lower is better") qualifies the stat
@@ -88,6 +93,14 @@ export const NARROW_WIDTH = 720;
 export const LEGEND_DROP_PX = 64;
 
 /**
+ * The legend y that sets a legend LEGEND_DROP_PX under a plot area of the given height. Legend y
+ * is in plot-area fractions, so a fixed px gap has to be divided by the area's height.
+ */
+function legendBelowY(plotHeight: number): number {
+  return -LEGEND_DROP_PX / plotHeight;
+}
+
+/**
  * Plotly's uirevision for every draw. It stays constant so a redraw on resize keeps the user's
  * zoom; a new chart still starts fresh because the component calls newPlot for it.
  */
@@ -121,8 +134,7 @@ export function buildLayout(base: any, width: number, viewportHeight: number): a
       x: 0,
       xanchor: 'left',
       yanchor: 'top',
-      // Legend y is in plot-area fractions, so a fixed px gap scales with the area's height.
-      y: -LEGEND_DROP_PX / plotHeight,
+      y: legendBelowY(plotHeight),
     };
   }
   return layout;
@@ -133,6 +145,9 @@ export function buildLayout(base: any, width: number, viewportHeight: number): a
  * correction loop from chasing Plotly's sub-pixel rounding.
  */
 export const HEIGHT_TOLERANCE_PX = 2;
+
+/** A Plotly relayout update for the figure height, and the legend y when the legend is below. */
+export type HeightCorrection = { height: number; 'legend.y'?: number };
 
 /**
  * The relayout update that brings a drawn plot area to targetPlotHeight, or null if it is
@@ -147,12 +162,10 @@ export function heightCorrection(
   figureHeight: number,
   viewportHeight: number,
   legendBelow: boolean
-): { height: number; 'legend.y'?: number } | null {
+): HeightCorrection | null {
   const target = targetPlotHeight(size.w, size.t + size.b, viewportHeight);
   if (Math.abs(size.h - target) <= HEIGHT_TOLERANCE_PX) return null;
-  const correction: { height: number; 'legend.y'?: number } = {
-    height: Math.round(figureHeight + target - size.h),
-  };
-  if (legendBelow) correction['legend.y'] = -LEGEND_DROP_PX / target;
+  const correction: HeightCorrection = { height: Math.round(figureHeight + target - size.h) };
+  if (legendBelow) correction['legend.y'] = legendBelowY(target);
   return correction;
 }
