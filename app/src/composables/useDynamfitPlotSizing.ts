@@ -19,10 +19,12 @@ export const NOTICE_NAME = 'figure-notice';
 
 /**
  * Top margin for a figure whose stamps were lifted out: with them gone it needs only the
- * headroom it has with none, for facet titles and the modebar.
+ * headroom it has with none, for facet titles and the modebar. Matches the server's
+ * _NOTICE_TOP_MARGIN in services/app/trive/figures.py.
  */
 export const NOTICE_FREE_TOP_MARGIN = 60;
 
+/** The margin a chart gets on every side its own layout leaves unset. */
 export const DEFAULT_MARGIN = { t: 40, b: 40, l: 40, r: 40 };
 
 /**
@@ -37,13 +39,15 @@ export function splitChart(chart: any): { data: any[]; layout: any; notices: str
   const layout = chart?.layout ?? {};
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const annotations: any[] | undefined = layout.annotations;
-  const stamps = (annotations ?? []).filter((a) => a?.name === NOTICE_NAME);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const isStamp = (a: any) => a?.name === NOTICE_NAME;
+  const stamps = (annotations ?? []).filter(isStamp);
   const margin = { ...DEFAULT_MARGIN, ...layout.margin };
   if (stamps.length) margin.t = NOTICE_FREE_TOP_MARGIN;
-  const result = { ...layout, margin };
-  if (annotations) result.annotations = annotations.filter((a) => a?.name !== NOTICE_NAME);
-  const notices = [...stamps]
+  const freedLayout = { ...layout, margin };
+  if (annotations) freedLayout.annotations = annotations.filter((a) => !isStamp(a));
+  const notices = stamps
     .sort((a, b) => (b.y ?? 0) - (a.y ?? 0))
     .map((s) => groupNoticeParts(String(s.text ?? '')));
-  return { data: chart?.data ?? [], layout: result, notices };
+  return { data: chart?.data ?? [], layout: freedLayout, notices };
 }
