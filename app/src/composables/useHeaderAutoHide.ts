@@ -13,10 +13,10 @@
 /** The toolbar hides once the panel has scrolled past this many pixels. */
 export const HEADER_HIDE_AT = 100;
 
-/** Lower than the hide point, so small scroll wobbles near 100 cannot toggle the toolbar. */
+/** Lower than the hide point, so small scroll wobbles near it cannot toggle the toolbar. */
 export const HEADER_SHOW_AT = 50;
 
-/** The toolbar height the layout slides it up by, and the height the panel gains. */
+/** The toolbar height: the layout slides it up by this much, and the panel grows by as much. */
 export const HEADER_OFFSET = 74;
 
 /** Below this window width the toolbar never hides. */
