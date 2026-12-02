@@ -7,6 +7,9 @@
  * toolbar would come straight back, so the toolbar jitters. The toolbar therefore hides only
  * when the page would still scroll past the hide point after it is gone.
  *
+ * A hidden toolbar also comes back when the page shrinks to a scroll range of HEADER_HIDE_AT or
+ * less, since the rule above would never have hidden it on such a page.
+ *
  * Pure TypeScript: every input is an argument, so the rule can be tested without a DOM. The
  * handlers that apply it are in pages/explorer/Base.vue and pages/ns/Base.vue.
  *
@@ -44,6 +47,6 @@ export function nextHeaderHidden({
 }: HeaderScrollState): boolean {
   if (viewportWidth < MIN_AUTOHIDE_WIDTH) return false;
   if (scrollTop <= HEADER_SHOW_AT) return false;
-  if (hidden) return true;
+  if (hidden) return scrollRange > HEADER_HIDE_AT;
   return scrollTop > HEADER_HIDE_AT && scrollRange - HEADER_OFFSET > HEADER_HIDE_AT;
 }
