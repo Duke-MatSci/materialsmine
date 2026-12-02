@@ -9,6 +9,8 @@ import {
   splitChart,
   NOTICE_FREE_TOP_MARGIN,
   DEFAULT_MARGIN,
+  targetPlotHeight,
+  MIN_PLOT_AREA_HEIGHT,
 } from '@/composables/useDynamfitPlotSizing';
 
 // Undo the grouping: a wrapped line ends in a non-breaking space and a pipe, which reads as the
@@ -208,5 +210,43 @@ describe('splitChart', () => {
     expect(notices).toEqual([]);
     expect(layout.margin).toEqual({ ...DEFAULT_MARGIN, t: 90 });
     expect(layout.legend).toEqual({ x: 1.1 });
+  });
+});
+
+describe('targetPlotHeight', () => {
+  it('makes the plot area 0.6 of its width when the window has room', () => {
+    expect(targetPlotHeight(700, 140, 2000)).toBeCloseTo(420);
+  });
+
+  it('keeps a narrow plot area at least 260 px tall', () => {
+    expect(targetPlotHeight(300, 140, 2000)).toBe(260);
+  });
+
+  it('caps the plot area so it and its margins fill at most 0.7 of the window', () => {
+    // 0.7 × 900 = 630 px for the whole figure, less 140 px of margins.
+    expect(targetPlotHeight(1400, 140, 900)).toBeCloseTo(490);
+  });
+
+  it('keeps the 260 px floor when the window cap falls below it', () => {
+    // The cap would be 0.7 × 300 − 140 = 70 px; the page scrolls instead.
+    expect(targetPlotHeight(700, 140, 300)).toBe(260);
+  });
+
+  it('follows the width in a tall window and the cap in a short one', () => {
+    expect(targetPlotHeight(1000, 140, 2000)).toBeCloseTo(600);
+    expect(targetPlotHeight(1000, 140, 900)).toBeCloseTo(490);
+  });
+
+  it('gives the plot area less height when the margins grow under a window cap', () => {
+    expect(targetPlotHeight(1400, 240, 900)).toBeCloseTo(390);
+  });
+
+  it('returns the ratio height when it lands exactly on the window cap', () => {
+    // 0.6 × 1000 = 600 and 0.7 × 1000 − 100 = 600.
+    expect(targetPlotHeight(1000, 100, 1000)).toBeCloseTo(600);
+  });
+
+  it('keeps the floor when the margins alone exceed the window share', () => {
+    expect(targetPlotHeight(1400, 800, 900)).toBe(MIN_PLOT_AREA_HEIGHT);
   });
 });
