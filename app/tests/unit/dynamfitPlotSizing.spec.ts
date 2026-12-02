@@ -11,6 +11,10 @@ import {
   DEFAULT_MARGIN,
   targetPlotHeight,
   MIN_PLOT_AREA_HEIGHT,
+  buildLayout,
+  NARROW_WIDTH,
+  LEGEND_DROP_PX,
+  PLOT_UIREVISION,
 } from '@/composables/useDynamfitPlotSizing';
 
 // Undo the grouping: a wrapped line ends in a non-breaking space and a pipe, which reads as the
@@ -248,5 +252,143 @@ describe('targetPlotHeight', () => {
 
   it('keeps the floor when the margins alone exceed the window share', () => {
     expect(targetPlotHeight(1400, 800, 900)).toBe(MIN_PLOT_AREA_HEIGHT);
+  });
+});
+
+describe('buildLayout', () => {
+  // A layout in the shape splitChart returns: a full margin, and the server's legend at x 1.1.
+  // It also carries the sizing keys the server may send, which a draw must replace.
+  const base = (margin = { t: 60, b: 40, l: 40, r: 40 }) => ({
+    title: { text: 'Storage modulus' },
+    xaxis: { type: 'log', title: { text: 'Frequency (rad/s)' }, range: [-1, 2] },
+    yaxis: { title: { text: "E' (MPa)" } },
+    legend: { x: 1.1, title: { text: 'Temperature' }, font: { size: 10 } },
+    margin,
+    annotations: [{ text: "E'", xref: 'paper', yref: 'paper', x: 0.25, y: 1.0, showarrow: false }],
+    autosize: true,
+    width: 500,
+    height: 300,
+    uirevision: 'server',
+  });
+  const withoutLegend = () => {
+    const layout: Record<string, unknown> = base();
+    delete layout.legend;
+    return layout;
+  };
+  const overrideFields = { orientation: 'h', x: 0, xanchor: 'left', yanchor: 'top' };
+
+  it('sizes a wide figure by the plot-area ratio when the window has room', () => {
+    // Plot width 860 gives 516 px under a cap of 0.7 × 900 − 100 = 530.
+    const layout = buildLayout(base(), 940, 900);
+    expect(layout.width).toBe(940);
+    expect(layout.height).toBe(616);
+  });
+
+  it('sizes a figure by the window cap when the window is short', () => {
+    // The ratio would give 516 px; the cap is 0.7 × 800 − 100 = 460.
+    expect(buildLayout(base(), 940, 800).height).toBe(560);
+  });
+
+  it('keeps the plot area at its floor for a very narrow figure', () => {
+    expect(buildLayout(base(), 400, 800).height).toBe(360);
+  });
+
+  it('takes the left and right margins out of the width before sizing', () => {
+    // Plot width 940 − 70 − 120 = 750 gives 450 px.
+    const layout = buildLayout(base({ t: 60, b: 40, l: 70, r: 120 }), 940, 2000);
+    expect(layout.height).toBe(550);
+  });
+
+  it('rounds the figure height to the nearest pixel', () => {
+    // Plot widths 507 and 508 give 304.2 and 304.8 px of plot area.
+    expect(buildLayout(base(), 587, 800).height).toBe(404);
+    expect(buildLayout(base(), 588, 800).height).toBe(405);
+  });
+
+  it("replaces the server's sizing keys so the figure keeps its size and the user's zoom", () => {
+    const layout = buildLayout(base(), 940, 900);
+    expect(layout.autosize).toBe(false);
+    expect(layout.uirevision).toBe(PLOT_UIREVISION);
+    expect(layout.width).toBe(940);
+    expect(layout.height).toBe(616);
+  });
+
+  it('moves the legend under the plot of a narrow figure and keeps its other fields', () => {
+    const legend = buildLayout(base(), 587, 800).legend;
+    expect(legend.y).toBeCloseTo(-64 / 304.2, 6);
+    expect({ ...legend, y: null }).toEqual({
+      title: { text: 'Temperature' },
+      font: { size: 10 },
+      ...overrideFields,
+      y: null,
+    });
+  });
+
+  it('drops the legend the same gap below a plot area held at its floor', () => {
+    const legend = buildLayout(base(), 400, 800).legend;
+    expect(legend.y).toBeCloseTo(-LEGEND_DROP_PX / MIN_PLOT_AREA_HEIGHT, 6);
+  });
+
+  it('moves the legend just below the narrow width but not at it', () => {
+    const below = buildLayout(base(), NARROW_WIDTH - 1, 2000).legend;
+    expect(below.orientation).toBe('h');
+    expect(below.x).toBe(0);
+    expect(buildLayout(base(), NARROW_WIDTH, 2000).legend).toEqual(base().legend);
+  });
+
+  it("keeps the server's legend unchanged on a figure at least the narrow width", () => {
+    for (const width of [720, 940]) {
+      expect(buildLayout(base(), width, 900).legend).toEqual({
+        x: 1.1,
+        title: { text: 'Temperature' },
+        font: { size: 10 },
+      });
+    }
+  });
+
+  it('gives a narrow figure with no base legend only the below-plot placement', () => {
+    const legend = buildLayout(withoutLegend(), 587, 800).legend;
+    expect(legend.y).toBeCloseTo(-64 / 304.2, 6);
+    expect({ ...legend, y: null }).toEqual({ ...overrideFields, y: null });
+  });
+
+  it('adds no legend to a wide figure with no base legend', () => {
+    expect(buildLayout(withoutLegend(), 940, 900).legend).toBeUndefined();
+  });
+
+  it('passes every other layout key through unchanged', () => {
+    const sized = { autosize: false, uirevision: PLOT_UIREVISION };
+    expect(buildLayout(base(), 940, 900)).toEqual({
+      ...base(),
+      ...sized,
+      width: 940,
+      height: 616,
+    });
+    const narrow = buildLayout(base(), 587, 800);
+    expect({ ...narrow, legend: null }).toEqual({
+      ...base(),
+      ...sized,
+      width: 587,
+      height: 404,
+      legend: null,
+    });
+  });
+
+  it('returns a copy that a draw can write into without touching the base', () => {
+    for (const [width, viewportHeight] of [
+      [940, 900],
+      [587, 800],
+    ]) {
+      const layout = base();
+      const before = JSON.parse(JSON.stringify(layout));
+      const result = buildLayout(layout, width, viewportHeight);
+      result.xaxis.range = [0, 1];
+      result.legend.x = 5;
+      result.legend.title.text = 'changed';
+      result.margin.t = 0;
+      result.annotations[0].x = 0.9;
+      result.title.text = 'changed';
+      expect(layout).toEqual(before);
+    }
   });
 });
