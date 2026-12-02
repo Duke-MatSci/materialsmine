@@ -127,3 +127,32 @@ export function buildLayout(base: any, width: number, viewportHeight: number): a
   }
   return layout;
 }
+
+/**
+ * How far in px a drawn plot area may sit from its target before it is corrected. It keeps the
+ * correction loop from chasing Plotly's sub-pixel rounding.
+ */
+export const HEIGHT_TOLERANCE_PX = 2;
+
+/**
+ * The relayout update that brings a drawn plot area to targetPlotHeight, or null if it is
+ * within HEIGHT_TOLERANCE_PX already.
+ *
+ * Plotly widens the margins after the first draw to fit the legend and the tick labels, so the
+ * component measures the plot area drawn (gd._fullLayout._size) and corrects the figure height.
+ * A legend below the plot is placed in plot-area fractions, so each correction re-places it.
+ */
+export function heightCorrection(
+  size: { w: number; h: number; t: number; b: number },
+  figureHeight: number,
+  viewportHeight: number,
+  legendBelow: boolean
+): { height: number; 'legend.y'?: number } | null {
+  const target = targetPlotHeight(size.w, size.t + size.b, viewportHeight);
+  if (Math.abs(size.h - target) <= HEIGHT_TOLERANCE_PX) return null;
+  const correction: { height: number; 'legend.y'?: number } = {
+    height: Math.round(figureHeight + target - size.h),
+  };
+  if (legendBelow) correction['legend.y'] = -LEGEND_DROP_PX / target;
+  return correction;
+}
