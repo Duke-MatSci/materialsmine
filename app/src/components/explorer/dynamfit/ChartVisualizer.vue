@@ -4,7 +4,7 @@
     <div class="u_width--max utility-bg_border-dark u--b-rad">
       <md-tabs
         :md-active-tab="controlledTab"
-        class="form__stepper form__stepper-curate dialog-box_content u-reset-transform"
+        class="dynamfit-tabs form__stepper form__stepper-curate dialog-box_content u-reset-transform"
         md-dynamic-height
         @md-changed="onTabChanged"
       >
