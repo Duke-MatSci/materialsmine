@@ -7,7 +7,14 @@
  * toolbar would come straight back, so the toolbar jitters. The toolbar therefore hides only
  * when the page would still scroll past the hide point after it is gone.
  *
- * Pure TypeScript: every input is an argument, so the rule can be tested without a DOM.
+ * Pure TypeScript: every input is an argument, so the rule can be tested without a DOM. The
+ * handlers that apply it are in pages/explorer/Base.vue and pages/ns/Base.vue.
+ *
+ * Alternative worth trying on a Vue or vue-materials upgrade: vue-material's own
+ * `<md-app md-mode="reveal">` hides the toolbar on scroll down and brings it back on scroll up.
+ * It moves the toolbar with a transform instead of resizing the panel, so it cannot cause this
+ * clamp, and it would replace this module and both handlers. The fork in use (0.0.840) already
+ * has the mode (MdAppMixin's handleRevealMode), but the layouts have never been tried with it.
  */
 
 /** The toolbar hides once the panel has scrolled past this many pixels. */
