@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
 const AdminController = require('../controllers/adminController');
-const loginController = require('../controllers/loginController');
 const isAuth = require('../middlewares/isAuth');
 const isAdmin = require('../middlewares/isAdmin');
 const { latencyTimer } = require('../middlewares/latencyTimer');
@@ -26,8 +25,6 @@ router
   .route('/es/delete-index/:type')
   .delete(isAuth, isAdmin, AdminController.deleteElasticSearchIndex);
 
-router.route('/store').get(AdminController.loadObjectStore);
-
 router
   .route('/deployment/tags')
   .get(isAuth, isAdmin, latencyTimer, AdminController.deploymentTags);
@@ -44,6 +41,4 @@ router
   .route('/deployment/status/:deploymentType')
   .get(isAuth, isAdmin, latencyTimer, AdminController.deploymentStatus);
 
-// Note: Not in use. Deprecated for authService.js route.
-router.route('/login').post(loginController.login);
 module.exports = router;
