@@ -977,6 +977,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Unauthorized-Error'
 
+        '403':
+          description: If user is forbidden from using the service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forbidden-Error'
+
         '500':
           description: Internal Server Error
           content:
@@ -2082,6 +2089,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Unauthorized-Error'
+        '403':
+          description: If user is forbidden from using the service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forbidden-Error'
         '500':
           description: Internal Server Error
           content:
