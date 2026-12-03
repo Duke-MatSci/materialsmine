@@ -4,7 +4,6 @@ const URI = require('../../config/uri');
 const DatasetProperty = require('../models/datasetProperty');
 const { default: axios } = require('axios');
 const { successWriter, errorWriter } = require('../utils/logWriter');
-const { validateIsAdmin } = require('../middlewares/validations');
 const { setInternal } = require('../middlewares/isInternal');
 const latency = require('../middlewares/latencyTimer');
 /**
@@ -15,8 +14,6 @@ const latency = require('../middlewares/latencyTimer');
  * @returns {*} response
  */
 exports.initializeElasticSearch = async (req, res, next) => {
-  validateIsAdmin(req, res, next);
-
   const log = req.logger;
   log.info('initializeElasticSearch(): Function entry');
   try {
@@ -73,8 +70,6 @@ exports.loadElasticSearch = async (req, res, next) => {
   try {
     let response;
     if (req.method === 'DELETE') {
-      validateIsAdmin(req, res, next);
-
       log.info(`loadElasticSearch(): deleting ${type} matching ${doc}`);
       response = await elasticSearch.deleteSingleDoc(req, type, doc);
       log.info(
@@ -106,8 +101,6 @@ exports.loadElasticSearch = async (req, res, next) => {
  * @returns {*} response
  */
 exports.pingElasticSearch = async (req, res, next) => {
-  validateIsAdmin(req, res, next);
-
   const { logger } = req;
   logger.info('pingElasticSearch(): Function entry');
 
@@ -134,8 +127,6 @@ exports.deleteElasticSearchIndex = async (req, res, next) => {
   const log = req.logger;
   log.info('deleteElasticSearchIndex(): Function entry');
   const type = req.params.type;
-
-  validateIsAdmin(req, res, next);
 
   try {
     await elasticSearch.deleteIndex(req, type);
