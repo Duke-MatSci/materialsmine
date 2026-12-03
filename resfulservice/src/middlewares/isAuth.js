@@ -1,5 +1,5 @@
 const { decodeToken } = require('../utils/jwtService');
-const { deleteFile } = require('../utils/fileManager');
+const { deleteUploadedFiles } = require('../utils/fileManager');
 const { errorWriter } = require('../utils/logWriter');
 
 module.exports = (req, res, next) => {
@@ -27,12 +27,4 @@ module.exports = (req, res, next) => {
   req.userId = decodedToken.userId;
   req.user = decodedToken;
   next();
-};
-
-const deleteUploadedFiles = (req) => {
-  if (req.files?.uploadfile) {
-    req.files.uploadfile.forEach(({ path }) => {
-      deleteFile(path, req);
-    });
-  }
 };
