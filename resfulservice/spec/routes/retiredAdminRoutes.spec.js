@@ -1,6 +1,5 @@
 const { expect } = require('chai');
 const sinon = require('sinon');
-const User = require('../../src/models/user');
 const DatasetProperty = require('../../src/models/datasetProperty');
 const { userRoles } = require('../../config/constant');
 const { tokenFor, buildApp, send } = require('./routeHarness');
@@ -25,10 +24,7 @@ describe('Retired /admin routes', function () {
     server.close(done);
   });
 
-  // Keep any account lookup or save inside the process.
   beforeEach(() => {
-    sinon.stub(User, 'countDocuments').resolves(0);
-    sinon.stub(User.prototype, 'save').resolves({});
     sinon.stub(DatasetProperty, 'find').returns({
       countDocuments: () => Promise.resolve(1),
       select: () =>
