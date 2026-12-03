@@ -1,4 +1,5 @@
 const { userRoles } = require('../../config/constant');
+const { deleteUploadedFiles } = require('../utils/fileManager');
 const { errorWriter } = require('../utils/logWriter');
 
 /**
@@ -7,6 +8,7 @@ const { errorWriter } = require('../utils/logWriter');
  */
 module.exports = (req, res, next) => {
   if (req.user?.roles !== userRoles.isAdmin) {
+    deleteUploadedFiles(req);
     throw errorWriter(req, 'User is forbidden', 'isAdmin.js', 403);
   }
   next();
