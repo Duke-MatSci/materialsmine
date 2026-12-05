@@ -133,7 +133,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             fig1 and fig11 also carry 1-sigma prediction ribbons. The Prony
             curves and ribbons on fig1, fig11 and fig2 run past the data
             window (see figures._DRAW_EXTENSION_DECADES). fig1 and fig11
-            are captioned with the fit-quality readout, a decimation notice
+            are captioned with the fit-quality readout, a notice when the
+            fitted equilibrium modulus is above zero but not distinguishable
+            from it (figures._annotate_plateau), a decimation notice
             when the traces were thinned, and a suggested relaxation grid
             size when the data resolves more terms than the grid the fit ran
             with (figures._annotate_grid_suggestion).
@@ -156,6 +158,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             in which case every figure also marks each cutoff (_wlf_drop).
         The tuple also carries number_of_prony as an attribute: the grid
         size the fit ran with, len(tau_i); None on the temperature preview.
+        Likewise plateau_z and plateau_indistinguishable, the fit's BIC test
+        of the equilibrium modulus (see fit._plateau_test); None on the
+        temperature preview.
 
     Raises:
         ValueError: If the uploaded data is empty, contains non-finite values,

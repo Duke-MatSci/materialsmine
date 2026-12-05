@@ -32,8 +32,8 @@ from .uncertainty import (
 # ~2000 points per trace is far denser than any screen resolves.
 _PLOT_MAX_POINTS = 2000
 
-# Figure notices — the fit-quality readout, the decimation warning and the
-# grid-size suggestion — are gray
+# Figure notices — the fit-quality readout, the plateau notice, the
+# decimation warning and the grid-size suggestion — are gray
 # right-aligned captions in paper coordinates above the plot, one per row. They
 # cannot share a row: each runs 85-100 characters, so even anchored to opposite
 # edges they collided in the middle at every width the frontend renders at. Row
@@ -140,8 +140,9 @@ def _annotate_decimation(figs, percent) -> None:
     """
     Stamp a decimation notice onto each figure when plot thinning occurred.
 
-    No-op when percent is None. Stamped after the fit-quality readout, so on
-    the figures that carry both this one takes the row above it: it says the same
+    No-op when percent is None. Stamped after the fit-quality readout
+    and the plateau notice, so on
+    the figures that carry them this one takes the row above them: it says the same
     thing on every slider move, where the readout is the number being watched.
 
     Parameters:
