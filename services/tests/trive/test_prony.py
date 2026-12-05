@@ -3806,24 +3806,109 @@ class TestPlateauDistinguishability(unittest.TestCase):
         self._assert_same_fit(got, want)
         self._assert_none(got[2])
 
-    def test_held_at_zero_solve_gets_a_budget_of_its_own(self):
-        """Each solve takes 0.6 of the budget: both finish only if the
-        E_eq = 0 solve's clock starts when it starts."""
+    def _phased_minimize(self, data, main, later):
+        """Patch fit's minimize: the first call goes to main(real, ...),
+        the rest of the main solve's calls to minimize itself, and every
+        call past them to later(real, ...)."""
+        count = self._main_solve_calls(data, 10, 1.0)['minimize']
+        self.assertGreater(count, 0)
+        calls = [0]
+
+        def patched(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] == 1:
+                return main(minimize, *args, **kwargs)
+            if calls[0] <= count:
+                return minimize(*args, **kwargs)
+            return later(minimize, *args, **kwargs)
+
+        return mock.patch.object(prony_fit, 'minimize', patched)
+
+    def test_held_at_zero_solve_runs_on_what_the_main_solve_left(self):
+        """The main solve spends 0.4 s of a 0.8 s budget; the E_eq = 0
+        solve then needs 0.6 s, more than is left, and reports None."""
         data = self._data('unresolved')
         want = self._fit(data, 10, 1.0)
+        entered, outran = [], []
 
-        def slow(*args, **kwargs):
+        def main(real, *args, **kwargs):
+            _spin(0.4)
+            return real(*args, **kwargs)
+
+        def held(real, *args, **kwargs):
+            entered.append(True)
+            _spin(0.6)
+            outran.append(True)
+            return real(*args, **kwargs)
+
+        with self._phased_minimize(data, main, held), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.8):
+            got = self._fit(data, 10, 1.0)
+        self.assertEqual(entered, [True])
+        self.assertEqual(outran, [])
+        self._assert_same_fit(got, want)
+        self._assert_none(got[2])
+
+    def test_time_outside_the_main_solve_is_not_charged(self):
+        """0.4 s spent between the two solves leaves the E_eq = 0 solve
+        its 0.5 s: only the main solve's 0.3 s counts against the 0.8 s."""
+        data = self._data('unresolved')
+        want = self._fit(data, 10, 1.0)
+        real_quality = prony_fit._prony_fit_quality
+
+        def main(real, *args, **kwargs):
             _spin(0.3)
-            return minimize(*args, **kwargs)
+            return real(*args, **kwargs)
 
-        with mock.patch.object(prony_fit, 'minimize', slow), \
-                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.5):
+        def held(real, *args, **kwargs):
+            _spin(0.3)
+            return real(*args, **kwargs)
+
+        def slow_quality(*args, **kwargs):
+            _spin(0.4)
+            return real_quality(*args, **kwargs)
+
+        with self._phased_minimize(data, main, held), \
+                mock.patch.object(prony_fit, '_prony_fit_quality',
+                                  slow_quality), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.8):
             got = self._fit(data, 10, 1.0)
         self._assert_same_fit(got, want)
         self.assertIsNotNone(want[2].plateau_z)
         self.assertEqual(got[2].plateau_z, want[2].plateau_z)
         self.assertIs(got[2].plateau_indistinguishable,
                       want[2].plateau_indistinguishable)
+
+    def test_nothing_left_skips_the_held_at_zero_solve(self):
+        """A main solve that returns after the whole budget has gone leaves
+        nothing: the E_eq = 0 solve never starts, and both values are None.
+        The main solve outlives its budget by absorbing the interruption."""
+        data = self._data('unresolved')
+        want = self._fit(data, 10, 1.0)
+        held_calls = []
+
+        def overruns(real, *args, **kwargs):
+            try:
+                _spin(3.0)
+            except (AssertionError, KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                pass
+            else:
+                self.fail('watchdog never fired')
+            _spin(0.2)
+            return real(*args, **kwargs)
+
+        def held(real, *args, **kwargs):
+            held_calls.append(True)
+            return real(*args, **kwargs)
+
+        with self._phased_minimize(data, overruns, held), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.3):
+            got = self._fit(data, 10, 1.0)
+        self.assertEqual(held_calls, [])
+        self._assert_same_fit(got, want)
+        self._assert_none(got[2])
 
     def test_non_finite_held_at_zero_objective_reports_none(self):
         data = self._data('unresolved')
