@@ -3769,11 +3769,13 @@ class TestPlateauDistinguishability(unittest.TestCase):
     def test_failed_held_at_zero_solve_reports_none_and_keeps_the_fit(self):
         """Any Exception from the E_eq = 0 solve (scipy's ValueError when
         smoothed, nnls's RuntimeError when not) leaves both values None."""
-        boom = {0.0: RuntimeError('too many iterations'),
-                1.0: ValueError('array must not contain infs or NaNs')}
+        boom = ((0.0, RuntimeError('too many iterations')),
+                (1.0, ValueError('array must not contain infs or NaNs')),
+                (0.0, LookupError('any other Exception')),
+                (1.0, LookupError('any other Exception')))
         data = self._data('unresolved')
-        for smoothness, exc in boom.items():
-            with self.subTest(smoothness=smoothness):
+        for smoothness, exc in boom:
+            with self.subTest(smoothness=smoothness, exc=type(exc).__name__):
                 want = self._fit(data, 10, smoothness)
 
                 def fails(real, *args, **kwargs):
