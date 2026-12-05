@@ -214,8 +214,8 @@ def _plateau_test(quality: _FitQuality, n_resid: int, V1: float = None,
     against stated errors that are too small, and the plateau is
     indistinguishable from zero when that squared is below ln(n_resid).
     The fit itself is never touched: if the held-at-zero minimum V0 cannot
-    be computed (any Exception, its own time budget run out, or a
-    non-finite result) both values are None.
+    be computed (any Exception, what the main solve left of the time
+    budget run out, or a non-finite result) both values are None.
 
     Parameters:
         quality (_FitQuality): The fit's quality without the test.
