@@ -171,6 +171,45 @@ def _restarting_minimize(x0, **kwargs):
             radius *= _TRUST_RADIUS_SHRINK
 
 
+def _plateau_test(quality: _FitQuality, n_resid: int, V1: float,
+                  held_at_zero) -> _FitQuality:
+    """
+    Add the BIC test of E_eq > 0 against E_eq = 0 to a fit's quality.
+
+    z = sqrt(max(0, V0 - V1)) is deflated by sqrt(max(1, chi2_reduced))
+    against stated errors that are too small, and the plateau is
+    indistinguishable from zero when that squared is below ln(n_resid).
+    The fit itself is never touched: if the held-at-zero minimum V0 cannot
+    be computed (any Exception, its own time budget run out, or a
+    non-finite result) both values are None.
+
+    Parameters:
+        quality (_FitQuality): The fit's quality without the test.
+        n_resid (int): Number of residuals, 2 x the data rows.
+        V1 (float): The objective at the returned fit.
+        held_at_zero (callable or None): Returns V0; None when the fit
+            pinned E_eq at exactly zero, which makes z exactly 0.
+
+    Returns:
+        _FitQuality: quality with plateau_z and plateau_indistinguishable.
+    """
+    if held_at_zero is None:
+        return quality._replace(
+            plateau_z=0.0, plateau_indistinguishable=True)
+    try:
+        V0 = held_at_zero()
+    except (Exception, _NewtonBudgetExceeded):
+        return quality
+    z = np.sqrt(max(0.0, V0 - V1))
+    chi2 = quality.chi2_reduced
+    z_eff = z / np.sqrt(max(1.0, 1.0 if chi2 is None else chi2))
+    if not (np.isfinite(V0) and np.isfinite(z_eff)):
+        return quality
+    return quality._replace(
+        plateau_z=float(z_eff),
+        plateau_indistinguishable=bool(z_eff ** 2 < np.log(n_resid)))
+
+
 class _PlateauProjectedProblem:
     """
     The smoothed fit with the equilibrium (plateau) modulus projected out, so
@@ -428,9 +467,15 @@ def smooth_prony_fit(
         # reduction's residual row makes a full-problem quantity. Curvature is
         # genuinely undefined here, not merely unavailable: NNLS's active set
         # leaves coefficients EXACTLY zero, whose logs are -inf.
-        return tau_i, E_nnls, _FitQuality(
+        quality = _FitQuality(
             rnorm ** 2 / nu if nu > 0 else None, None, None,
         )
+        if not solid:
+            return tau_i, E_nnls, quality
+        held_at_zero = None if E_nnls[0] == 0 else (
+            lambda: nnls(R[:, 1:], z)[1] ** 2)
+        return tau_i, E_nnls, _plateau_test(
+            quality, n_res, rnorm ** 2, held_at_zero)
 
     # smoothness > 0: the second-difference penalty acts on log-coefficients,
     # so run Newton on the reduced system with the equilibrium term projected
@@ -500,11 +545,30 @@ def smooth_prony_fit(
             log_range=log_range,
             n_chi2=n_res,
         )
-        return tau_i, E_i, quality
+        return tau_i, E_i, _plateau_test(quality, n_res, 0.0, None)
 
     quality = _prony_fit_quality(
         np.log(E_i), z, R, smoothness, solid,
         n_resid=n_res,
         log_range=log_range,
     )
-    return tau_i, E_i, quality
+    if not solid:
+        return tau_i, E_i, quality
+
+    def held_at_zero():
+        # E_eq = 0 is the projected problem's clamped loss, solved from the
+        # fit's own decaying terms on a fresh budget.
+        held = problem._clamped
+        with _newton_watchdog(_NEWTON_TIME_BUDGET), \
+                np.errstate(over='ignore', invalid='ignore'):
+            return _restarting_minimize(
+                fun=held.fun,
+                x0=result.x,
+                jac=held.jac,
+                hess=_shifted_hessian(held.hess, _NEWTON_HESSIAN_SHIFT_EPS),
+                method='trust-exact',
+            ).fun
+
+    with np.errstate(over='ignore', invalid='ignore'):
+        V1 = problem.fun(result.x)
+    return tau_i, E_i, _plateau_test(quality, n_res, V1, held_at_zero)
