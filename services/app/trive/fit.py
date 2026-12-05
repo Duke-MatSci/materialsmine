@@ -9,6 +9,8 @@ user-facing smoothness knob is normalized, and how the equilibrium modulus is
 kept out of the Newton solver's search (`_PlateauProjectedProblem`).
 It also bounds that search: a stalled or diverging solve becomes a ValueError
 naming the remedy (`SmoothPronyFitTimeout`, `SmoothPronyFitDiverged`).
+With fit quality on, a solid fit also reports whether its equilibrium
+modulus is distinguishable from zero (`_plateau_test`).
 """
 
 import contextlib
@@ -27,6 +29,8 @@ from .quality import _FitQuality, _prony_fit_quality
 # Wall-clock budget for the Newton solve, in seconds; read at call time.
 # Policy, not only a hang guard: a fit slower than this is rejected with a
 # remedy rather than left to finish, even if it would have converged.
+# The plateau test's held-at-zero solve gets a budget of its own, and
+# running past it leaves the test unreported rather than rejecting the fit.
 _NEWTON_TIME_BUDGET = 1.0
 
 # Shift added to the diagonal of the SOLVER's Hessian, in ulps of its largest
@@ -171,8 +175,36 @@ def _restarting_minimize(x0, **kwargs):
             radius *= _TRUST_RADIUS_SHRINK
 
 
-def _plateau_test(quality: _FitQuality, n_resid: int, V1: float,
-                  held_at_zero) -> _FitQuality:
+def _newton_minimize(loss, x0: np.ndarray, budget: float):
+    """
+    Minimize `loss` from x0 by trust-exact Newton under the hang guard.
+
+    The solver sees the shifted Hessian (_shifted_hessian), the solve runs
+    under _newton_watchdog, and scipy's ValueErrors are restarted
+    (_restarting_minimize).
+
+    Parameters:
+        loss: Exposes fun / jac / hess (a _PronyLoss or
+            _PlateauProjectedProblem).
+        x0 (numpy.ndarray): Seed.
+        budget (float): Seconds before _NewtonBudgetExceeded is raised.
+
+    Returns:
+        scipy.optimize.OptimizeResult: The finished attempt's result.
+    """
+    with _newton_watchdog(budget), \
+            np.errstate(over='ignore', invalid='ignore'):
+        return _restarting_minimize(
+            fun=loss.fun,
+            x0=x0,
+            jac=loss.jac,
+            hess=_shifted_hessian(loss.hess, _NEWTON_HESSIAN_SHIFT_EPS),
+            method='trust-exact',
+        )
+
+
+def _plateau_test(quality: _FitQuality, n_resid: int, V1: float = None,
+                  held_at_zero=None) -> _FitQuality:
     """
     Add the BIC test of E_eq > 0 against E_eq = 0 to a fit's quality.
 
@@ -186,9 +218,11 @@ def _plateau_test(quality: _FitQuality, n_resid: int, V1: float,
     Parameters:
         quality (_FitQuality): The fit's quality without the test.
         n_resid (int): Number of residuals, 2 x the data rows.
-        V1 (float): The objective at the returned fit.
-        held_at_zero (callable or None): Returns V0; None when the fit
-            pinned E_eq at exactly zero, which makes z exactly 0.
+        V1 (float): The objective at the returned fit; unused when
+            held_at_zero is None.
+        held_at_zero (callable or None): Returns V0; None (the default)
+            when the fit pinned E_eq at exactly zero, which makes z
+            exactly 0.
 
     Returns:
         _FitQuality: quality with plateau_z and plateau_indistinguishable.
@@ -409,7 +443,10 @@ def smooth_prony_fit(
         the log-coefficients, is None there too and wherever Hess V is not
         positive definite; its rows follow E_i (equilibrium first when
         solid) except on the clamped path, which covers the N decaying
-        terms only.
+        terms only. quality.plateau_z and quality.plateau_indistinguishable
+        are the BIC test of the equilibrium modulus against zero (see
+        _plateau_test): None without solid or when the held-at-zero solve
+        fails, and 0.0 and True when the fit pinned E_eq at exactly zero.
 
     Raises:
         SmoothPronyFitTimeout: the Newton solve outran _NEWTON_TIME_BUDGET.
@@ -499,15 +536,7 @@ def smooth_prony_fit(
               'the assumed error.')
     budget = _NEWTON_TIME_BUDGET
     try:
-        with _newton_watchdog(budget), \
-                np.errstate(over='ignore', invalid='ignore'):
-            result = _restarting_minimize(
-                fun=problem.fun,
-                x0=x0,
-                jac=problem.jac,
-                hess=_shifted_hessian(problem.hess, _NEWTON_HESSIAN_SHIFT_EPS),
-                method='trust-exact',
-            )
+        result = _newton_minimize(problem, x0, budget)
     except _NewtonBudgetExceeded:
         unit = 'second' if budget == 1 else 'seconds'
         raise SmoothPronyFitTimeout(
@@ -545,7 +574,7 @@ def smooth_prony_fit(
             log_range=log_range,
             n_chi2=n_res,
         )
-        return tau_i, E_i, _plateau_test(quality, n_res, 0.0, None)
+        return tau_i, E_i, _plateau_test(quality, n_res)
 
     quality = _prony_fit_quality(
         np.log(E_i), z, R, smoothness, solid,
@@ -558,16 +587,8 @@ def smooth_prony_fit(
     def held_at_zero():
         # E_eq = 0 is the projected problem's clamped loss, solved from the
         # fit's own decaying terms on a fresh budget.
-        held = problem._clamped
-        with _newton_watchdog(_NEWTON_TIME_BUDGET), \
-                np.errstate(over='ignore', invalid='ignore'):
-            return _restarting_minimize(
-                fun=held.fun,
-                x0=result.x,
-                jac=held.jac,
-                hess=_shifted_hessian(held.hess, _NEWTON_HESSIAN_SHIFT_EPS),
-                method='trust-exact',
-            ).fun
+        return _newton_minimize(
+            problem._clamped, result.x, _NEWTON_TIME_BUDGET).fun
 
     with np.errstate(over='ignore', invalid='ignore'):
         V1 = problem.fun(result.x)

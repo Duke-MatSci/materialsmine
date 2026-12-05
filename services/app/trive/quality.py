@@ -195,7 +195,9 @@ def _prony_fit_quality(
         when smoothness is 0 or Hess V is not positive definite.
         effective_terms is npen - lam * tr(L.T @ L @ covariance), the
         penalized terms the data rather than the penalty determined (MacKay's
-        gamma), or None without a covariance.
+        gamma), or None without a covariance. plateau_z and
+        plateau_indistinguishable are left None; smooth_prony_fit fills
+        them in.
     """
     m = len(logcoefs)
     npen = m - solid

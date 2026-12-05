@@ -21,7 +21,8 @@ bottom-up:
                  posterior of the smoothing weight, the spectrum's roughness
     fit          smooth_prony_fit — composes the four above into the single
                  call that turns data into (tau_i, E_i), failing fast with
-                 a remedy when the Newton solve stalls
+                 a remedy when the Newton solve stalls; also tests whether
+                 the equilibrium modulus is distinguishable from zero
     uncertainty  delta-method 1-sigma bands: the reported covariance carried
                  to the spectrum, the complex moduli and E(t), and the
                  measurement noise a prediction band adds to the moduli
