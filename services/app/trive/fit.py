@@ -16,6 +16,7 @@ modulus is distinguishable from zero (`_plateau_test`).
 import contextlib
 import ctypes
 import threading
+import time
 
 import numpy as np
 from scipy.optimize import minimize, nnls
@@ -29,8 +30,9 @@ from .quality import _FitQuality, _prony_fit_quality
 # Wall-clock budget for the Newton solve, in seconds; read at call time.
 # Policy, not only a hang guard: a fit slower than this is rejected with a
 # remedy rather than left to finish, even if it would have converged.
-# The plateau test's held-at-zero solve gets a budget of its own, and
-# running past it leaves the test unreported rather than rejecting the fit.
+# The plateau test's held-at-zero solve gets only what the main solve left
+# of it, and running past that leaves the test unreported rather than
+# rejecting the fit.
 _NEWTON_TIME_BUDGET = 1.0
 
 # Shift added to the diagonal of the SOLVER's Hessian, in ulps of its largest
@@ -535,8 +537,10 @@ def smooth_prony_fit(
     remedy = ('Lower the relaxation grid size, or raise the smoothness or '
               'the assumed error.')
     budget = _NEWTON_TIME_BUDGET
+    started = time.monotonic()
     try:
         result = _newton_minimize(problem, x0, budget)
+        left = budget - (time.monotonic() - started)
     except _NewtonBudgetExceeded:
         unit = 'second' if budget == 1 else 'seconds'
         raise SmoothPronyFitTimeout(
@@ -586,9 +590,10 @@ def smooth_prony_fit(
 
     def held_at_zero():
         # E_eq = 0 is the projected problem's clamped loss, solved from the
-        # fit's own decaying terms on a fresh budget.
-        return _newton_minimize(
-            problem._clamped, result.x, _NEWTON_TIME_BUDGET).fun
+        # fit's own decaying terms on what the main solve left of its budget.
+        if left <= 0:
+            raise _NewtonBudgetExceeded
+        return _newton_minimize(problem._clamped, result.x, left).fun
 
     with np.errstate(over='ignore', invalid='ignore'):
         V1 = problem.fun(result.x)
