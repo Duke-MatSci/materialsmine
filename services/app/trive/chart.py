@@ -24,6 +24,7 @@ from .figures import (
     _annotate_decimation,
     _annotate_fit_quality,
     _annotate_grid_suggestion,
+    _annotate_plateau,
     _build_coef_records,
     _build_complex_figures,
     _build_relaxation_figures,
@@ -56,11 +57,15 @@ RELATIVE_ERROR_DEFAULT = 0.01  # a fraction (1%)
 
 class _ChartResult(tuple):
     """update_line_chart's result tuple, carrying the grid size the fit ran
-    with as number_of_prony (None when no fit ran)."""
+    with as number_of_prony and the fit's plateau BIC test as plateau_z and
+    plateau_indistinguishable (all None when no fit ran)."""
 
-    def __new__(cls, items, number_of_prony):
+    def __new__(cls, items, number_of_prony, plateau_z=None,
+                plateau_indistinguishable=None):
         result = super().__new__(cls, items)
         result.number_of_prony = number_of_prony
+        result.plateau_z = plateau_z
+        result.plateau_indistinguishable = plateau_indistinguishable
         return result
 
 
@@ -395,9 +400,10 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             resolution *= min(_MAX_GAUSS_NEWTON_CORRECTION,
                               effective_terms / gn_fit)
     # Order sets the rows: the readout takes the one nearest the plot, the
-    # decimation notice stacks above it and the grid suggestion above both.
-    # See _stamp_notice.
+    # plateau notice stacks above it, the decimation notice above that and
+    # the grid suggestion above all. See _stamp_notice.
     _annotate_fit_quality((fig1, fig11), fit_quality)
+    _annotate_plateau((fig1, fig11), fit_quality, E_i[0], len(omega_arr))
     _annotate_decimation((fig1, fig11), freq_decimation)
     _annotate_grid_suggestion((fig1, fig11), len(tau_i), resolution,
                               max_prony)
@@ -418,7 +424,8 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
 
     return _ChartResult((fig1, fig11, fig2, fig3, fig4, fig41, coef_records,
                          shift_fig, shift_records, max_prony, warnings),
-                        len(tau_i))
+                        len(tau_i), fit_quality.plateau_z,
+                        fit_quality.plateau_indistinguishable)
 
 
 def _wlf_drop(temp_sweep_data, Tg, C1, C2):

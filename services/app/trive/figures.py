@@ -226,6 +226,32 @@ def _annotate_fit_quality(figs, quality) -> None:
     _stamp_notice(figs, " | ".join(parts + ["lower is better"]))
 
 
+def _annotate_plateau(figs, quality, E_eq, rows) -> None:
+    """
+    Say so when the fitted equilibrium modulus is above zero but the BIC
+    test cannot tell it from zero.
+
+    Stamped right after the fit-quality readout, so it takes the row above
+    it. No-op when the plateau is pinned at zero or the test did not run.
+
+    Parameters:
+        figs: Iterable of plotly Figures to annotate.
+        quality (_FitQuality): Scores from smooth_prony_fit, or None.
+        E_eq (float): The fitted equilibrium modulus.
+        rows (int): Rows given to the fit; the test counts n = 2 * rows
+            residuals (storage and loss).
+    """
+    if (quality is None or quality.plateau_z is None
+            or quality.plateau_indistinguishable is not True
+            or not E_eq > 0.0):
+        return
+    threshold = math.sqrt(math.log(2 * rows))
+    _stamp_notice(figs, (
+        "equilibrium modulus not distinguishable from zero "
+        f"(BIC: z = {quality.plateau_z:.3g} < √(ln n) = {threshold:.3g})"
+    ))
+
+
 def _place_tan_delta_axis(fig) -> None:
     """
     Keep the tan delta facet's tick labels clear of both neighbors.
