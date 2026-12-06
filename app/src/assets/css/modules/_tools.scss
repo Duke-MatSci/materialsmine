@@ -547,6 +547,36 @@
     }
   }
 
+  // Chart tabs wrap onto further rows when the column is too narrow for one,
+  // instead of shrinking every tab to vue-material's 72px minimum and clipping
+  // its label. md-tabs places its active-tab indicator by left/right offsets
+  // only, so once the bar wraps it lands on the wrong row: hide it and
+  // underline the active tab itself, in the indicator's color.
+  &-tabs {
+    .md-tabs-navigation {
+      flex-wrap: wrap;
+      height: auto;
+    }
+
+    .md-tab-nav-button {
+      flex: 0 0 auto;
+      max-width: none;
+
+      // Tight enough for all ten tabs on one row at 1440px.
+      .md-ripple {
+        padding: 0 0.8rem;
+      }
+
+      &.md-active {
+        box-shadow: inset 0 -2px 0 #448aff;
+      }
+    }
+
+    .md-tabs-indicator {
+      display: none;
+    }
+  }
+
   &-source-grid {
     display: flex;
     gap: 1rem;
