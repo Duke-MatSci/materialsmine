@@ -1338,7 +1338,10 @@ describe('Curation Controller', function () {
       sinon.stub(Builder, 'transformSddToNanopub').resolves({
         nanopubId: '5e907660-8942-4cdd-91a0-746734bfa21a',
         nanopub: { '@graph': [] },
-        assertionId: 'http://materialsmine.org/np/5e907660#assertion'
+        assertionId: 'http://materialsmine.org/np/5e907660#assertion',
+        remainingBatches: [],
+        totalBatches: 1,
+        _batchMeta: {}
       });
       sinon.stub(Builder, 'serializeAndValidate').resolves({
         success: true,

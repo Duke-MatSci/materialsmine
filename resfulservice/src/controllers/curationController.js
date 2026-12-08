@@ -2707,29 +2707,151 @@ exports.submitDatasetToKG = async (req, res, next) => {
       depiction: depictionLd
     };
 
-    const { nanopubId, nanopub, assertionId } =
-      await Builder.transformSddToNanopub(nanopubSkeleton, logger);
+    const {
+      nanopubId,
+      nanopub,
+      assertionId,
+      remainingBatches = [],
+      totalBatches = 1,
+      _batchMeta
+    } = await Builder.transformSddToNanopub(nanopubSkeleton, logger);
 
-    const { success, result, failure } = await Builder.serializeAndValidate({
+    const isMultiBatch = totalBatches > 1;
+
+    const sendSSE = (eventData) => {
+      res.write(`data: ${JSON.stringify(eventData)}\n\n`);
+    };
+
+    const mockRes = {
+      header: () => mockRes,
+      setHeader: () => mockRes,
+      set: () => mockRes,
+      get: (key) => res.get(key),
+      status: () => mockRes,
+      json: () => mockRes,
+      send: () => mockRes
+    };
+    const mockNext = (err) => {
+      if (err)
+        throw typeof err === 'object' && err.message
+          ? err
+          : new Error(String(err));
+    };
+    const batchRes = isMultiBatch ? mockRes : res;
+    const batchNext = isMultiBatch ? mockNext : next;
+
+    if (isMultiBatch) {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      });
+    }
+
+    // --- Batch 1: full nanopub (creates all 4 named graphs) ---
+    logger.info(`submitDatasetToKG(): Processing batch 1/${totalBatches}`);
+    const batch1Result = await Builder.serializeAndValidate({
       nanopubId,
       nanopub,
       assertionId,
       output: 'jsonld',
       inference: 'rdfs',
       resolveUrls: true,
+      appendOnly: false,
       id,
       req,
-      res,
-      next,
-      createChangeLogCb: exports.createChangeLog
+      res: batchRes,
+      next: batchNext,
+      createChangeLogCb: null
     });
 
-    if (!success) {
+    if (!batch1Result.success) {
+      if (isMultiBatch) {
+        sendSSE({
+          error: true,
+          batch: 1,
+          total: totalBatches,
+          failure: batch1Result.failure
+        });
+        return res.end();
+      }
       latency.latencyCalculator(res);
-      return res.status(400).json({ ok: false, failed: [failure] });
+      return res.status(400).json({ ok: false, failed: [batch1Result.failure] });
     }
 
-    await elasticSearch.indexDataset(req, {
+    if (isMultiBatch) {
+      sendSSE({ batch: 1, total: totalBatches, status: 'complete' });
+    }
+
+    // --- Remaining batches: append to existing assertion graph ---
+    for (let i = 0; i < remainingBatches.length; i++) {
+      const batchNum = i + 2;
+      logger.info(
+        `submitDatasetToKG(): Processing batch ${batchNum}/${totalBatches}`
+      );
+
+      const batchNanopub = Builder.buildBatchNanopub(
+        remainingBatches[i],
+        _batchMeta
+      );
+
+      const batchResult = await Builder.serializeAndValidate({
+        nanopubId,
+        nanopub: batchNanopub,
+        assertionId,
+        output: 'jsonld',
+        inference: 'rdfs',
+        resolveUrls: false,
+        appendOnly: true,
+        id,
+        req,
+        res: batchRes,
+        next: batchNext,
+        createChangeLogCb: null
+      });
+
+      if (!batchResult.success) {
+        logger.error(
+          `submitDatasetToKG(): Batch ${batchNum} failed`,
+          batchResult.failure
+        );
+        if (isMultiBatch) {
+          sendSSE({
+            error: true,
+            batch: batchNum,
+            total: totalBatches,
+            failure: batchResult.failure
+          });
+          return res.end();
+        }
+      }
+
+      if (isMultiBatch) {
+        sendSSE({ batch: batchNum, total: totalBatches, status: 'complete' });
+      }
+    }
+
+    // --- Changelog: one entry for the entire re-publish ---
+    try {
+      const changeLogReq = {
+        ...req,
+        method: 'POST',
+        body: {
+          change: [
+            `Dataset re-published to KG (${totalBatches} batch${totalBatches > 1 ? 'es' : ''})`
+          ],
+          resourceId: id,
+          published: true
+        },
+        isBackendCall: true
+      };
+      await exports.createChangeLog(changeLogReq, batchRes, batchNext);
+    } catch (clErr) {
+      logger.error('submitDatasetToKG(): Changelog failed (non-fatal)', clErr);
+    }
+
+    const esPayload = {
       description: description || '',
       identifier: npId,
       label: label || '',
@@ -2737,7 +2859,15 @@ exports.submitDatasetToKG = async (req, res, next) => {
       doi: doi || '',
       organization: organization || [],
       distribution: distribution || []
-    });
+    };
+
+    await elasticSearch.indexDataset(req, esPayload);
+
+    // --- Final response ---
+    if (isMultiBatch) {
+      sendSSE({ done: true, ok: true, ...esPayload });
+      return res.end();
+    }
 
     successWriter(
       req,
@@ -2745,8 +2875,18 @@ exports.submitDatasetToKG = async (req, res, next) => {
       'submitDatasetToKG'
     );
     latency.latencyCalculator(res);
-    return res.status(200).json({ ok: true, result });
+    return res.status(200).json({ ok: true, ...esPayload });
   } catch (error) {
+    if (res.headersSent) {
+      try {
+        res.write(
+          `data: ${JSON.stringify({ error: true, message: String(error?.message || error) })}\n\n`
+        );
+      } catch (_) {
+        /* ignore write errors on closed connections */
+      }
+      return res.end();
+    }
     next(
       errorWriter(
         req,

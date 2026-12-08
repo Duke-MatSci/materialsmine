@@ -39,6 +39,19 @@
             <md-tooltip> Click to submit dataset to the Knowledge Graph </md-tooltip>
             <md-icon>{{ submittingToKG ? 'hourglass_empty' : 'publish' }}</md-icon>
           </md-button>
+          <div v-if="kgProgress" style="font-size: 0.8rem; color: #555; display: inline-flex; align-items: center; gap: 0.4rem; margin-left: 0.4rem">
+            <span>Batch {{ kgProgress.batch }}/{{ kgProgress.total }}</span>
+            <div style="background: #e0e0e0; border-radius: 4px; height: 6px; width: 80px; overflow: hidden">
+              <div
+                :style="{
+                  width: Math.round((kgProgress.batch / kgProgress.total) * 100) + '%',
+                  height: '100%',
+                  background: '#0e5f76',
+                  transition: 'width 0.3s ease',
+                }"
+              ></div>
+            </div>
+          </div>
           <!-- <div v-if="isAuth && isAdmin">
             <md-button class="md-icon-button" @click.prevent="editDataset">
               <md-tooltip> Edit Dataset </md-tooltip>
@@ -428,6 +441,7 @@ const loading = ref<boolean>(true);
 const dialogLoading = ref<boolean>(false);
 // const showDeleteConfirm = ref<boolean>(false);
 const submittingToKG = ref<boolean>(false);
+const kgProgress = computed(() => store.state.explorer.dynamfitSddProgress);
 
 // Computed properties
 const dataset = computed(() => store.getters['explorer/getCurrentDataset']);

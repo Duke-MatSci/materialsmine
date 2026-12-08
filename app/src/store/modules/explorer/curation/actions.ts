@@ -110,7 +110,7 @@ export default {
   },
 
   async submitDatasetToKG(
-    { rootGetters }: Context,
+    { rootGetters, commit }: Context,
     payload: {
       id: string;
       label: string;
@@ -131,6 +131,54 @@ export default {
       },
       body: JSON.stringify(body),
     });
+
+    const contentType = response.headers.get('content-type') || '';
+
+    if (contentType.includes('text/event-stream')) {
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let finalPayload: any = null;
+      let buffer = '';
+
+      let done = false;
+      while (!done) {
+        const { done: streamDone, value } = await reader.read();
+        done = streamDone;
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.slice(6));
+            if (event.error) {
+              const msg = event.failure?.errors?.[0]?.message || event.message || 'Batch processing failed';
+              throw new Error(msg);
+            }
+            if (event.done) {
+              finalPayload = event;
+            }
+            if (event.batch && event.total) {
+              commit('explorer/setDynamfitSddProgress', {
+                batch: event.batch,
+                total: event.total,
+              }, { root: true });
+            }
+          } catch (parseErr: any) {
+            if (parseErr.message !== 'Batch processing failed') continue;
+            throw parseErr;
+          }
+        }
+      }
+
+      if (!finalPayload) throw new Error('Stream ended without completion event');
+      commit('explorer/setDynamfitSddProgress', null, { root: true });
+      return finalPayload;
+    }
+
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
       throw new Error(err?.message || 'Failed to submit dataset to Knowledge Graph');
