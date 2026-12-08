@@ -10,7 +10,6 @@ const {
 } = require('../../config/constant');
 const { signToken, decodeToken } = require('../utils/jwtService');
 const latency = require('../middlewares/latencyTimer');
-const { validateIsAdmin } = require('../middlewares/validations');
 // const { parseXmlAndExtractTables } = require('../utils/iterator');
 const CuratedSamples = require('../models/curatedSamples');
 const { loadViscoelasticPropPipeline } = require('../pipelines/xml-pipeline');
@@ -64,40 +63,6 @@ exports.manageServiceRequest = async (req, res, next) => {
           'This response indicates an unexpected server-side issue'
         }`,
         'manageServiceRequest',
-        statusCode
-      )
-    );
-  }
-};
-
-/**
- * chemPropsSeed - Seeds chemprops data into the database
- * @param {*} req
- * @param {*} res
- * @param {*} next
- * @returns {*} response
- */
-exports.chemPropsSeed = async (req, res, next) => {
-  validateIsAdmin(req, res, next);
-  const { logger } = req;
-  logger.info('::::chemPropsSeed Function entry');
-  req.params.appName = req.originalUrl.split('/mn').pop();
-  req.url = `${req.env?.MANAGED_SERVICE_ADDRESS}${req.params.appName}/`;
-  req.reqId = uuidv4();
-
-  try {
-    return await _managedServiceCall(req, res);
-  } catch (error) {
-    const statusCode = error?.response?.status ?? 500;
-    next(
-      errorWriter(
-        req,
-        `${
-          error?.response?.data?.message ??
-          error?.message ??
-          'This response indicates an unexpected server-side issue'
-        }`,
-        'chemPropsSeed',
         statusCode
       )
     );

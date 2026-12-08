@@ -1741,114 +1741,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Server-Error'
                     
-  /mn/chemprops:
-    post:
-      security:
-        - BearerAuth: [] 
-      summary: A route to call a Chemprops Managed Service Application
-      description: This route collects polymer and filler info in request and returns their uSmile info.
-      tags:
-        - Managed Services
-      requestBody:
-        description: A payload that contains the information required by chemprops to process the request.
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              example:
-                polfil: pol
-                ChemicalName: Polystyrene
-                Abbreviation: PS
-                TradeName: Styrofoam
-                SMILES: '*CC(*)c1ccccc1'
-                nmId: L999_Someone_2020_S2
-                
-                
-      responses:
-        '200':
-          description: Returns a uSmile information related to a polymer or filler request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Successful-Chemprops-Data'
-
-        '400':
-          description: Invalid Request Payload
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                    enum: ["Invalid Polymer Name", "Invalid Request: Ignore if not; it will be added to the database.", "polfil is required", "ChemicalName is required",  "polfil must be either pol or fil"]
-
-        '401':
-          description: Unauthorized access to this service.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Unauthorized-Error'
-        
-
-        '422':
-          description: Unprocessable entity
-          content:
-            application/json:
-              schema:
-                type: object
-                example:
-                  message: Chemprops service not available
-       
-        '500':
-          description: Internal Server Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Server-Error'
-                    
-  /mn/chemprops/init:
-    post:
-      security:
-        - BearerAuth: [] 
-      summary: A route to initialize the Chemprops Managed Service Application
-      description: A route to initialize the Chemprops database and seed it with data.
-      tags:
-        - Managed Services
-                
-      responses:
-        '200':
-          description: Returns a successful Initialization message
-          content:
-            application/json:
-              schema:
-                type: object
-                example:
-                  message: "nmChemPropsPrepare initialized and database seeded successfully"
-                  
-
-        '401':
-          description: Unauthorized access to this service.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Unauthorized-Error'
-        
-        '403':
-          description: If user is forbidden from using the service
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Forbidden-Error'
-       
-        '500':
-          description: Internal Server Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Server-Error'
-                    
   /mn/ontology:
     get:
       summary: A route to Extract Ontology Information
@@ -2735,15 +2627,6 @@ components:
             relaxation-spectrum-chart: null
             upload-data: null
             
-    Successful-Chemprops-Data: 
-      type: object
-      example: 
-        appName: chemprops
-        data:
-          StandardName: Polystyrene
-          density: '1.04'
-          uSMILES: C(C(C1=CC=CC=C1)[*])[*]
-
     Successful-Validation-Data: 
       type: object
       required: [multi, response]

@@ -6,10 +6,6 @@ const { managedServiceDBCall } = require('../middlewares/validations');
 const { latencyTimer } = require('../middlewares/latencyTimer');
 
 router
-  .route('/chemprops/init')
-  .post(isAuth, latencyTimer, manageServiceController.chemPropsSeed);
-
-router
   .route('/:appName([^/]*)')
   .get(latencyTimer, manageServiceController.manageServiceRequest)
   .post(isAuth, latencyTimer, manageServiceController.manageServiceRequest)

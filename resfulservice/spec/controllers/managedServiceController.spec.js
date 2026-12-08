@@ -7,7 +7,6 @@ const { logger } = require('../common/utils');
 const { next } = require('../mocks');
 const {
   manageServiceRequest,
-  chemPropsSeed,
   dbRequest
 } = require('../../src/controllers/managedServiceController');
 const latency = require('../../src/middlewares/latencyTimer');
@@ -113,18 +112,6 @@ describe('Manage Service Controller Unit Tests:', function () {
       sinon.stub(latency, 'latencyCalculator').returns(true);
 
       await manageServiceRequest(req, res, nextSpy);
-      sinon.assert.calledOnce(nextSpy);
-    });
-  });
-
-  context('chemPropsSeed', () => {
-    it('should return a 500 server error when chemprops server is not accessible', async function () {
-      req.originalUrl = '/nm/chemprops/init';
-      const nextSpy = sinon.spy();
-      sinon.stub(axios, 'request').throws();
-      sinon.stub(latency, 'latencyCalculator').returns(true);
-
-      await chemPropsSeed(req, res, nextSpy);
       sinon.assert.calledOnce(nextSpy);
     });
   });
