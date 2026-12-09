@@ -552,6 +552,29 @@
       flex-direction: row !important;
     }
   }
+
+  &__kg-progress {
+    font-size: $small-size;
+    color: $primary-grey;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-left: 0.4rem;
+  }
+
+  &__kg-progress-track {
+    background: $secondary-grey;
+    border-radius: 4px;
+    height: 6px;
+    width: 80px;
+    overflow: hidden;
+  }
+
+  &__kg-progress-fill {
+    height: 100%;
+    background: $secondary;
+    transition: width 0.3s ease;
+  }
 }
 
 .spreadsheet_list_form {

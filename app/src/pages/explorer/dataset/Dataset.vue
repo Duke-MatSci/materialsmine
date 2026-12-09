@@ -39,16 +39,12 @@
             <md-tooltip> Click to submit dataset to the Knowledge Graph </md-tooltip>
             <md-icon>{{ submittingToKG ? 'hourglass_empty' : 'publish' }}</md-icon>
           </md-button>
-          <div v-if="kgProgress" style="font-size: 0.8rem; color: #555; display: inline-flex; align-items: center; gap: 0.4rem; margin-left: 0.4rem">
+          <div v-if="kgProgress" class="image-detail-page__kg-progress">
             <span>Batch {{ kgProgress.batch }}/{{ kgProgress.total }}</span>
-            <div style="background: #e0e0e0; border-radius: 4px; height: 6px; width: 80px; overflow: hidden">
+            <div class="image-detail-page__kg-progress-track">
               <div
-                :style="{
-                  width: Math.round((kgProgress.batch / kgProgress.total) * 100) + '%',
-                  height: '100%',
-                  background: '#0e5f76',
-                  transition: 'width 0.3s ease',
-                }"
+                class="image-detail-page__kg-progress-fill"
+                :style="{ width: Math.round((kgProgress.batch / kgProgress.total) * 100) + '%' }"
               ></div>
             </div>
           </div>
