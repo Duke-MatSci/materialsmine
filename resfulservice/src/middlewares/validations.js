@@ -105,9 +105,12 @@ function validationErrorHandler (req, res, next) {
   return next();
 }
 
-exports.validateIsAdmin = (req, res, next) =>
-  !req.user?.roles === userRoles.isAdmin &&
-  next(errorWriter(req, 'User is forbidden', 'validateIsAdmin', 403));
+exports.validateIsAdmin = (req, res, next) => {
+  if (req.user?.roles !== userRoles.isAdmin) {
+    return next(errorWriter(req, 'User is forbidden', 'validateIsAdmin', 403));
+  }
+  return next();
+};
 
 exports.validateXlsxObjectDelete = [
   query('xlsxObjectId')
