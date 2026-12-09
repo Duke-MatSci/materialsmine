@@ -352,6 +352,7 @@ import spinner from '@/components/Spinner.vue';
 import TableComponent from '@/components/explorer/TableComponent.vue';
 import Dialog from '@/components/Dialog.vue';
 import { parseFileName } from '@/modules/whyis-dataset';
+import { saveSDDDataset } from '@/modules/kg-utils';
 import { useDataDictionary } from '@/composables/useDataDictionary';
 import { useFilePagination } from '@/composables/useFilePagination';
 
@@ -533,10 +534,6 @@ const deleteDataset = async (): Promise<void> => {
         thumbnail: dataset.value.thumbnail,
       });
     }
-    await store.dispatch('explorer/curation/deleteEntityES', {
-      identifier: dataset.value.identifier,
-      type: 'datasets',
-    });
     store.commit('setSnackbar', { message: 'Dataset deleted successfully' });
     router.push({ name: 'DatasetGallery' });
   } catch (error: any) {
@@ -553,19 +550,36 @@ const submitToKnowledgeGraph = async (): Promise<void> => {
   if (!isAdmin.value || !dataset.value || submittingToKG.value) return;
   submittingToKG.value = true;
   try {
-    await store.dispatch('explorer/curation/submitDatasetToKG', {
-      id: props.id,
-      label: dataset.value.label,
-      description: dataset.value.description,
-      doi: dataset.value.doi,
-      organization: dataset.value.organization,
-      distribution: dataset.value.distribution,
-      thumbnail: dataset.value.thumbnail,
-    });
-    store.commit('setSnackbar', { message: 'Dataset submitted to Knowledge Graph successfully' });
+    const dist = dataset.value.distribution
+      ? Array.isArray(dataset.value.distribution)
+        ? dataset.value.distribution
+        : [dataset.value.distribution]
+      : [];
+    const fileList = dist.map((url: string) => ({
+      status: 'complete',
+      uri: url,
+      name: parseFileName(url),
+    }));
+
+    const imageList = dataset.value.thumbnail
+      ? [{ status: 'complete', accessUrl: dataset.value.thumbnail, originalname: parseFileName(dataset.value.thumbnail) }]
+      : [];
+
+    const metaData = {
+      did: props.id,
+      title: dataset.value.label || '',
+      description: dataset.value.description || '',
+      doi: dataset.value.doi || '',
+      datePub: null,
+      organizations: (dataset.value.organization || []).map((name: string) => ({ name })),
+      contactPoint: {},
+    };
+
+    await saveSDDDataset(fileList, imageList, metaData);
+    store.commit('setSnackbar', { message: 'Dataset republished to Knowledge Graph successfully' });
   } catch (error: any) {
     store.commit('setSnackbar', {
-      message: error?.message ?? 'Failed to submit dataset to Knowledge Graph',
+      message: error?.message ?? 'Failed to republish dataset to Knowledge Graph',
     });
   } finally {
     submittingToKG.value = false;

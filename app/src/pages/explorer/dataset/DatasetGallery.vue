@@ -332,10 +332,6 @@ const deleteDataset = async (dataset: DatasetItem): Promise<void> => {
         thumbnail: dataset.thumbnail,
       });
     }
-    await store.dispatch('explorer/curation/deleteEntityES', {
-      identifier: dataset.identifier,
-      type: 'datasets',
-    });
   } catch (error: any) {
     store.commit('setSnackbar', {
       message: error?.message ?? 'Failed to delete dataset',
