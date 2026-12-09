@@ -1348,6 +1348,7 @@ describe('Curation Controller', function () {
         result: { id: '5e907660-8942-4cdd-91a0-746734bfa21a' }
       });
       sinon.stub(elasticSearch, 'indexDataset').resolves();
+      sinon.stub(ChangeLog, 'findOneAndUpdate').resolves({ _id: 'cl1', changes: [] });
 
       await XlsxController.submitDatasetToKG(submitReq, res, next);
       expect(res.status.calledWith(200)).to.equal(true);

@@ -12,6 +12,8 @@ async function getHttpContext ({ req }) {
     const { email } = decodeToken(req, req.headers.authorization);
     const user = await User.findOne({ email }).lean();
     if (user) return { user, req, isAuthenticated: true };
+    logger.warn('[getHttpContext]: Token valid but user not found in database');
+    return { req, isAuthenticated: false };
   } catch (err) {
     logger.error(`[getHttpContext]: Token decode failed - ${err.message}`);
     return { req, isAuthenticated: false };
