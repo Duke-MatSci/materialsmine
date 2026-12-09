@@ -580,18 +580,12 @@
       <template v-slot:content>
         <div v-if="dialog.type == 'loading' && uploadInProgress">
           <spinner :text="uploadInProgress" />
-          <div v-if="sddProgress" style="margin-top: 0.8rem; text-align: center">
-            <div style="font-size: 0.9rem; color: #555; margin-bottom: 0.4rem">
-              Processing batch {{ sddProgress.batch }} of {{ sddProgress.total }}
-            </div>
-            <div style="background: #e0e0e0; border-radius: 4px; height: 8px; overflow: hidden">
+          <div v-if="sddProgress" class="u_progress-bar--block">
+            <span>Processing batch {{ sddProgress.batch }} of {{ sddProgress.total }}</span>
+            <div class="u_progress-bar_track">
               <div
-                :style="{
-                  width: Math.round((sddProgress.batch / sddProgress.total) * 100) + '%',
-                  height: '100%',
-                  background: '#0e5f76',
-                  transition: 'width 0.3s ease',
-                }"
+                class="u_progress-bar_fill"
+                :style="{ width: Math.round((sddProgress.batch / sddProgress.total) * 100) + '%' }"
               ></div>
             </div>
           </div>

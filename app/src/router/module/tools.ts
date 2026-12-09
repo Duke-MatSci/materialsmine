@@ -79,13 +79,6 @@ const toolRoutes: Array<RouteRecordRaw> = [
     meta: { requiresAuth: false },
   },
   {
-    path: 'chemprops',
-    name: 'ChemProps',
-    component: () =>
-      import(/* webpackChunkName: "chemprops" */ '@/pages/nanomine/tools/chemProps/ChemProps.vue'),
-    meta: { requiresAuth: true },
-  },
-  {
     path: 'CorrelationCharacterize',
     name: 'CorrelationCharacterize',
     component: () =>

@@ -30,25 +30,6 @@
                 </div>
               </router-link>
             </div>
-            <div class="md-layout-item md-layout-item_card">
-              <!-- matched to Tri-VE so the two cards in this row are the same height -->
-              <router-link to="/nm/tools/chemprops" v-slot="{ navigate, href }" custom>
-                <div
-                  class="teams_container explorer_page-nav-card md-layout-item_card md-layout-item_card-tall"
-                  :href="href"
-                  @click="navigate"
-                >
-                  <md-icon class="explorer_page-nav-card_icon">manage_search</md-icon>
-                  <span class="explorer_page-nav-card_text">ChemProps</span>
-                  <p class="md-layout-item_para md-layout-item_para_fl">
-                    A growing polymer name and filler name standardization database.
-                  </p>
-                  <!-- Empty fourth row holding the slot an About ChemProps link will
-                       take, so this card's grid matches Tri-VE's in the meantime -->
-                  <span class="btn-text btn--noradius" aria-hidden="true">&nbsp;</span>
-                </div>
-              </router-link>
-            </div>
             <!-- TODO: The original Polymerizer tool is currently out of commision due to an attack on RPI systems  -->
             <!-- <div class="md-layout-item md-layout-item_card">
                                 <div class="teams_container explorer_page-nav-card md-layout-item_card">

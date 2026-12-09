@@ -105,9 +105,12 @@ function validationErrorHandler (req, res, next) {
   return next();
 }
 
-exports.validateIsAdmin = (req, res, next) =>
-  !req.user?.roles === userRoles.isAdmin &&
-  next(errorWriter(req, 'User is forbidden', 'validateIsAdmin', 403));
+exports.validateIsAdmin = (req, res, next) => {
+  if (req.user?.roles !== userRoles.isAdmin) {
+    return next(errorWriter(req, 'User is forbidden', 'validateIsAdmin', 403));
+  }
+  return next();
+};
 
 exports.validateXlsxObjectDelete = [
   query('xlsxObjectId')
@@ -131,29 +134,6 @@ exports.validateXlsxObjectGet = [
   validationErrorHandler
 ];
 
-exports.managedServiceDBCall = [
-  param('collectionName')
-    .isString()
-    .isIn(['polymer', 'filler', 'ukpolymer', 'ukfiller'])
-    .withMessage(
-      'the collectionName should be one of \'polymers\', \'fillers\', \'ukpolymers\', \'ukfillers\''
-    ),
-  body('action')
-    .isString()
-    .isIn(['INSERT', 'READ', 'UPDATE', 'DELETE', 'INSERTMANY', 'SEARCH'])
-    .withMessage(
-      'the action should be one of \'INSERT\', \'READ\', \'UPDATE\', \'DELETE\', \'INSERTMANY\' or \'SEARCH\''
-    ),
-  body('payload')
-    .optional()
-    .isArray()
-    .withMessage('the payload should be an array'),
-  body('findBy')
-    .optional()
-    .isObject()
-    .withMessage('the findBy should be an object'),
-  validationErrorHandler
-];
 
 exports.validateFavoriteChart = [
   body('chartId')
