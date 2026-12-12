@@ -151,6 +151,17 @@ def upsert_np_graphs_strict_transaction(
         }
 
 
+def _stage_failure(stage: str, status: int, error: str):
+    """(False, report) for a delete that failed at the given stage."""
+    return False, {
+        "ok": False,
+        "stage": stage,
+        "status": status,
+        "graphs_deleted": [],
+        "error": error,
+    }
+
+
 def delete_np_graphs(
     entity_uri: str,
     timeout: int = 120,
@@ -167,6 +178,7 @@ def delete_np_graphs(
     pwd = Config.FUSEKI_PWD
     auth = (user, pwd) if user and pwd else None
 
+    query_endpoint = f"{base}/{dataset}/query"
     update_endpoint = f"{base}/{dataset}/update"
 
     NP_SUFFIXES = ["#head", "#assertion", "#provenance", "#pubinfo"]
@@ -180,31 +192,19 @@ def delete_np_graphs(
     )
     try:
         r = requests.post(
-            f"{base}/{dataset}/query",
+            query_endpoint,
             data={"query": discovery},
             headers={"Accept": "application/sparql-results+json"},
             auth=auth,
             timeout=timeout,
         )
         if not 200 <= r.status_code < 300:
-            return False, {
-                "ok": False,
-                "stage": "discovery",
-                "status": r.status_code,
-                "graphs_deleted": [],
-                "error": r.text,
-            }
+            return _stage_failure("discovery", r.status_code, r.text)
         found = {
             b["g"]["value"] for b in r.json()["results"]["bindings"]
         }
     except Exception as e:
-        return False, {
-            "ok": False,
-            "stage": "discovery",
-            "status": 0,
-            "graphs_deleted": [],
-            "error": str(e),
-        }
+        return _stage_failure("discovery", 0, str(e))
     graph_uris = [g for g in graph_uris if g in found]
     if not graph_uris:
         return True, {
@@ -233,10 +233,4 @@ def delete_np_graphs(
             "error": None if ok else r.text,
         }
     except Exception as e:
-        return False, {
-            "ok": False,
-            "stage": "update",
-            "status": 0,
-            "graphs_deleted": [],
-            "error": str(e),
-        }
+        return _stage_failure("update", 0, str(e))
