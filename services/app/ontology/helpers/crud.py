@@ -225,12 +225,13 @@ def delete_np_graphs(
             auth=auth,
             timeout=timeout,
         )
-        ok = 200 <= r.status_code < 300
-        return ok, {
-            "ok": ok,
+        if not 200 <= r.status_code < 300:
+            return _stage_failure("update", r.status_code, r.text)
+        return True, {
+            "ok": True,
             "status": r.status_code,
-            "graphs_deleted": graph_uris if ok else [],
-            "error": None if ok else r.text,
+            "graphs_deleted": graph_uris,
+            "error": None,
         }
     except Exception as e:
         return _stage_failure("update", 0, str(e))
