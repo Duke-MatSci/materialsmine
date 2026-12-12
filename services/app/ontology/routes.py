@@ -345,8 +345,8 @@ def delete_nanopub(request_id):
       "entity_uri": "http://materialsmine.org/np/..."
     }
 
-    Discovers all named graphs whose URI starts with entity_uri
-    and clears them from Fuseki in a single transaction.
+    Finds which of the nanopub's four named graphs exist and clears
+    them from Fuseki in a single transaction.
     """
     try:
         payload = request.get_json(silent=True) or {}
@@ -364,7 +364,10 @@ def delete_nanopub(request_id):
             clean_ok, clean_info = cleanup_inferred_types(entity_uri, logger=app.logger)
             report["inferred_cleanup"] = {"ok": clean_ok, **clean_info}
 
-        return jsonify({"message": "ok" if ok else "No graphs found", "report": report}), 200
+        found = ok and report.get("graphs_deleted")
+        response = jsonify({"message": "ok" if found else "No graphs found", "report": report})
+        response.headers["responseId"] = request_id
+        return response, 200
 
     except Exception as e:
         return jsonify({"message": str(e)}), 500

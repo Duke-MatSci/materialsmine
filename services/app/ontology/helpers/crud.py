@@ -157,8 +157,8 @@ def delete_np_graphs(
 ) -> Tuple[bool, Dict[str, Any]]:
     """
     Delete all nanopub named graphs for entity_uri.
-    Our nanopub graphs now follow a known pattern (#head, #assertion, #provenance, #pubinfo),
-    so we clear them directly without a discovery query.
+    Our nanopub graphs follow a known pattern (#head, #assertion, #provenance, #pubinfo),
+    so we ask which of those four exist and clear only those.
     Returns (ok, report).
     """
     base = Config.FUSEKI_BASE_URL or "http://host.docker.internal:3032"
@@ -171,6 +171,48 @@ def delete_np_graphs(
 
     NP_SUFFIXES = ["#head", "#assertion", "#provenance", "#pubinfo"]
     graph_uris = [f"{entity_uri}{s}" for s in NP_SUFFIXES]
+
+    # Ask only about the four known graphs, never list every named graph.
+    values = " ".join(f"<{g}>" for g in graph_uris)
+    discovery = (
+        f"SELECT DISTINCT ?g WHERE {{ VALUES ?g {{ {values} }} "
+        f"GRAPH ?g {{ ?s ?p ?o }} }}"
+    )
+    try:
+        r = requests.post(
+            f"{base}/{dataset}/query",
+            data={"query": discovery},
+            headers={"Accept": "application/sparql-results+json"},
+            auth=auth,
+            timeout=timeout,
+        )
+        if not 200 <= r.status_code < 300:
+            return False, {
+                "ok": False,
+                "stage": "discovery",
+                "status": r.status_code,
+                "graphs_deleted": [],
+                "error": r.text,
+            }
+        found = {
+            b["g"]["value"] for b in r.json()["results"]["bindings"]
+        }
+    except Exception as e:
+        return False, {
+            "ok": False,
+            "stage": "discovery",
+            "status": 0,
+            "graphs_deleted": [],
+            "error": str(e),
+        }
+    graph_uris = [g for g in graph_uris if g in found]
+    if not graph_uris:
+        return True, {
+            "ok": True,
+            "status": r.status_code,
+            "graphs_deleted": [],
+            "error": None,
+        }
 
     clears = [f"CLEAR SILENT GRAPH <{g}>" for g in graph_uris]
     update_body = ";\n".join(clears) + "\n"
