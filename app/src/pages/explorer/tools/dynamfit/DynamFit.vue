@@ -27,14 +27,14 @@
       <!-- aside  -->
       <aside
         aria-label="tri-ve-setting"
-        class="md-layout-item md-size-25 md-medium-size-35 md-small-size-100 md-xsmall-size-100 u_height--auto"
+        class="md-layout-item md-size-25 md-medium-size-30 md-small-size-100 md-xsmall-size-100 u_height--auto"
       >
         <ChartSetting />
       </aside>
       <!-- main  -->
       <section
         aria-label="tri-ve-data"
-        class="md-layout-item md-size-70 md-medium-size-60 md-small-size-100 md-xsmall-size-100 u_height--auto"
+        class="md-layout-item md-size-70 md-medium-size-65 md-small-size-100 md-xsmall-size-100 u_height--auto"
       >
         <ChartVisualizer @change-file="onChangeFileRequest" @surprise-me="onSurpriseMe" />
       </section>
