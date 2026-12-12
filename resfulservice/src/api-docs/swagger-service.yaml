@@ -1439,6 +1439,14 @@ paths:
                       msg: only boolean value allowed
                       param: isFileStore
                       location: query
+        '404':
+          description: No such file in the file store or bucket store
+          content:
+            application/json:
+              schema:
+                type: object
+                example:
+                  message: File not found
         '500':
           description: Internal Server Error
           content:
