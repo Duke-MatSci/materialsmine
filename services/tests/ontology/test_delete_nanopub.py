@@ -262,6 +262,47 @@ class DeleteNanopubRouteTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.headers.get('responseId'), REQ_ID)
 
+    def test_failed_clear_answers_502(self):
+        """When Fuseki refuses the CLEAR of an existing nanopub's graphs,
+        the delete answers 502 and reports nothing deleted, instead of a
+        200 "No graphs found"."""
+        np_uri = NP + 'abc'
+        self.fuseki.seed_nanopub(np_uri)
+        real_update = self.fuseki._update
+
+        def refuse_clear(url, text):
+            if 'CLEAR' in text:
+                return self.fuseki._response(url, 500, 'fake Fuseki: clear refused')
+            return real_update(url, text)
+        self.fuseki._update = refuse_clear
+
+        resp = self.delete(np_uri)
+
+        self.assertEqual(resp.status_code, 502)
+        body = resp.get_json()
+        self.assertEqual(body['message'], 'Failed to delete nanopub graphs')
+        self.assertEqual(body['report']['graphs_deleted'], [])
+        for suffix in SUFFIXES:
+            self.assertEqual(self.fuseki.triples_in(np_uri + suffix), 1)
+
+    def test_delete_of_already_deleted_nanopub_removes_leftover_inferred_types(self):
+        """Inferred types left behind by an earlier delete, whose cleanup
+        failed, are removed when the nanopub is deleted again, even though
+        its graphs are already gone."""
+        np_uri = NP + 'abc'
+        inferred = self.fuseki.ds.graph(INFERRED)
+        inferred.add((URIRef(np_uri + '#sample'), RDF.type, CLASS_A))
+        kept = (URIRef(NP + 'xyz#sample'), RDF.type, CLASS_A)
+        inferred.add(kept)
+
+        resp = self.delete(np_uri)
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertEqual(body['message'], 'No graphs found')
+        self.assertTrue(body['report']['inferred_cleanup']['ok'])
+        self.assertEqual(self.inferred_types(), {kept})
+
 
 if __name__ == '__main__':
     unittest.main()
