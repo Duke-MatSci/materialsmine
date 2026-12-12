@@ -1958,6 +1958,7 @@ exports.curationRehydration = async (req, res, next) => {};
  * @param {Object} res - The response object
  * @param {Function} next - The next middleware function
  * @returns {Object} - The ETL result containing processed and failed items
+ *   and the records' unit issues
  * @example
  * POST /api/curation/etl
  * Body:
@@ -2004,6 +2005,7 @@ exports.curationETL = async (req, res, next) => {
 
     const processed = [];
     const failed = [];
+    const issues = [];
 
     for (const src of items) {
       let idForFailure = null;
@@ -2024,6 +2026,14 @@ exports.curationETL = async (req, res, next) => {
           // const tmp = path.join(req.env?.FILES_DIRECTORY, `pnc-${id}.xml`); // Not used currently because of the line below
           // const v = await CH.validateXmlAgainstXsd(tmp, xml, xsdUrl);
           const v = { ok: true, errors: [] }; // TODO: XSD validation temporarily disabled
+          // Before enabling this, update the upstream schema
+          // (Duke-MatSci/nanomine-schema, the PNC_schema_031822.xsd that
+          // the Dockerfiles download over schemas/xsd-schema.xsd):
+          // - allow an optional, repeatable `comment` element, last in each
+          //   value type; the builder publishes it as rdfs:comment;
+          // - add the QUDT symbol (°C, s, min, h, d, ...) to each enumerated
+          //   unit type next to the spelling it stands for, so records
+          //   respelled for QUDT unit links stay valid.
           if (!v.ok) {
             try {
               const sniff = await parseStringPromise(xml, {
@@ -2060,9 +2070,10 @@ exports.curationETL = async (req, res, next) => {
         });
 
         // Transform → nanopub
-        const { nanopubId, nanopub, assertionId } =
+        const { nanopubId, nanopub, assertionId, issues: recordIssues } =
           await Builder.transformXmlToNanopub(parsed, req.logger);
         sampleIdForFailure = nanopubId;
+        issues.push(...recordIssues);
 
         // Serialize → SHACL validate → changelog (shared logic)
         const { success, result, failure } = await Builder.serializeAndValidate(
@@ -2112,7 +2123,8 @@ exports.curationETL = async (req, res, next) => {
       processedCount: processed.length,
       failedCount: failed.length,
       processed,
-      failed
+      failed,
+      issues
     });
   } catch (err) {
     return next(errorWriter(req, err, 'curationETL', 500));
@@ -2157,7 +2169,8 @@ exports.sddCurationETL = async (req, res, next) => {
       assertionId,
       remainingBatches,
       totalBatches,
-      _batchMeta
+      _batchMeta,
+      issues
     } = await Builder.transformSddToNanopub(nanopubSkeleton, logger);
 
     const isMultiBatch = totalBatches > 1;
@@ -2244,14 +2257,15 @@ exports.sddCurationETL = async (req, res, next) => {
           error: true,
           batch: 1,
           total: totalBatches,
-          failure: batch1Result.failure
+          failure: batch1Result.failure,
+          issues
         });
         return res.end();
       }
       latency.latencyCalculator(res);
       return res
         .status(400)
-        .json({ ok: false, failed: [batch1Result.failure] });
+        .json({ ok: false, failed: [batch1Result.failure], issues });
     }
 
     if (isMultiBatch) {
@@ -2296,7 +2310,8 @@ exports.sddCurationETL = async (req, res, next) => {
             error: true,
             batch: batchNum,
             total: totalBatches,
-            failure: batchResult.failure
+            failure: batchResult.failure,
+            issues
           });
           return res.end();
         }
@@ -2332,12 +2347,12 @@ exports.sddCurationETL = async (req, res, next) => {
 
     // --- Final response ---
     if (isMultiBatch) {
-      sendSSE({ done: true, ...finalPayload });
+      sendSSE({ done: true, ...finalPayload, issues });
       return res.end();
     }
 
     latency.latencyCalculator(res);
-    return res.status(200).json(finalPayload);
+    return res.status(200).json({ ...finalPayload, issues });
   } catch (err) {
     if (res.headersSent) {
       try {
@@ -2707,7 +2722,7 @@ exports.submitDatasetToKG = async (req, res, next) => {
       depiction: depictionLd
     };
 
-    const { nanopubId, nanopub, assertionId } =
+    const { nanopubId, nanopub, assertionId, issues } =
       await Builder.transformSddToNanopub(nanopubSkeleton, logger);
 
     const { success, result, failure } = await Builder.serializeAndValidate({
@@ -2726,7 +2741,7 @@ exports.submitDatasetToKG = async (req, res, next) => {
 
     if (!success) {
       latency.latencyCalculator(res);
-      return res.status(400).json({ ok: false, failed: [failure] });
+      return res.status(400).json({ ok: false, failed: [failure], issues });
     }
 
     await elasticSearch.indexDataset(req, {
@@ -2745,7 +2760,7 @@ exports.submitDatasetToKG = async (req, res, next) => {
       'submitDatasetToKG'
     );
     latency.latencyCalculator(res);
-    return res.status(200).json({ ok: true, result });
+    return res.status(200).json({ ok: true, result, issues });
   } catch (error) {
     next(
       errorWriter(
