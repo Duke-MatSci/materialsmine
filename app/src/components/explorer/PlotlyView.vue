@@ -1,10 +1,34 @@
 <template>
-  <div ref="plotlyView"></div>
+  <div ref="root" class="plotly-view">
+    <!-- The server stamps its figure notices (fit quality, decimation, grid
+         suggestion, transform and pole-drop notes) as plotly annotations named
+         'figure-notice', one per line above the plot. Plotly cannot wrap
+         annotation text, so they are lifted out of the figure and shown here
+         as page text, which wraps with the column: between words, except
+         that the fit-quality readout wraps only between its groups of stats
+         (see groupNoticeParts). -->
+    <div v-if="notices.length" class="plotly-view__notices" :style="noticeInset">
+      <p v-for="(parts, i) in notices" :key="i" class="plotly-view__notice">
+        <template v-for="(part, j) in parts" :key="j">
+          <span :class="{ 'plotly-view__notice-group': parts.length > 1 }">{{ part }}</span>{{ j < parts.length - 1 ? ' ' : '' }}
+        </template>
+      </p>
+    </div>
+    <div ref="plotlyView"></div>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import Plotly from 'plotly.js/dist/plotly.min.js';
+import {
+  splitChart,
+  buildLayout,
+  heightCorrection,
+  NARROW_WIDTH,
+  MAX_HEIGHT_PASSES,
+  RESIZE_DEBOUNCE_MS,
+} from '@/composables/useDynamfitPlotSizing';
 
 defineOptions({
   name: 'PlotlyView',
@@ -16,77 +40,131 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const root = ref<HTMLElement>();
 const plotlyView = ref<HTMLElement>();
 
-const generateWidth = () => {
-  const ww = window.innerWidth;
-  if (ww > 1280) return (ww * 2) / 3 - 100;
-  if (ww > 960) return (ww * 2) / 4 + 40;
-  if (ww < 960) return ww * 0.86;
-};
+// Sizing. The figure fills the width of its column and follows it as the
+// column changes. Height follows width through the plot AREA, so the curves
+// keep their shape and anything outside it (a legend moved below the plot,
+// wider tick labels) makes the figure taller instead of squeezing the curves.
+// The rules live in useDynamfitPlotSizing; this component measures and draws.
 
-const layout = ref({
-  width: generateWidth(),
-  height: 460,
-  margin: {
-    b: 40,
-    t: 40,
-    l: 40,
-    r: 40,
-  },
-});
+const config = {};
 
-// The chart's own layout wins on margin, ours wins on everything else.
-// Tri-VE stacks captions above the plot area and grows layout.margin.t to make
-// room for them; plain object spread put our defaults last and threw that away,
-// so the top caption was clipped in the browser while the figure JSON was fine.
-// Height alone cannot fix it — the captions sit in paper coordinates, so a
-// taller box pushes them further up while a fixed 40px margin stays put.
-const mergeLayout = (chartLayout: any = {}) => ({
-  ...chartLayout,
-  ...layout.value,
-  margin: { ...layout.value.margin, ...(chartLayout.margin ?? {}) },
-});
+// What plotly draws, and the server's stamps lifted out as page text.
+const chartParts = computed(() => splitChart(props.chart));
+const notices = computed(() => chartParts.value.notices);
 
-const config = ref({ responsive: true });
+// Notices end flush with the plot area's right edge, where the figure used to
+// anchor them, not with the legend beyond it.
+const plotRightInset = ref(0);
+const noticeInset = computed(() => ({ paddingRight: `${plotRightInset.value}px` }));
 
-const container = computed(() => plotlyView.value);
-
-const isChartInvalid = computed(() => {
-  return !props.chart || !Object.keys(props.chart).length;
-});
-
-const createPlot = () => {
-  if (!container.value) return;
-
-  if (!isChartInvalid.value) {
-    const { data = [], layout: chartLayout = {} } = props.chart;
-    Plotly.newPlot(container.value, data, mergeLayout(chartLayout), { ...config.value });
-  } else {
-    Plotly.newPlot(container.value, [], { ...layout.value }, { ...config.value });
+// The first draw sizes the plot area from estimated margins. Plotly then
+// widens them for the legend and tick labels, so measure what it drew and
+// correct the height until the plot area settles (two passes in practice).
+// The right inset is read after every draw, the last one included.
+const correctHeight = async (el: any, legendBelow: boolean) => {
+  for (let pass = 0; ; pass++) {
+    const full = el._fullLayout;
+    if (!full?._size) return;
+    plotRightInset.value = Math.round(full._size.r);
+    if (pass === MAX_HEIGHT_PASSES) return;
+    const update = heightCorrection(full._size, full.height, window.innerHeight, legendBelow);
+    if (!update) return;
+    await Plotly.relayout(el, update);
   }
 };
 
-const updatePlot = () => {
-  if (!container.value) return;
+let lastWidth = 0;
 
-  if (isChartInvalid.value) {
-    Plotly.newPlot(container.value, [], { ...layout.value }, { ...config.value });
+const draw = async (fresh: boolean) => {
+  const el = plotlyView.value;
+  const width = Math.floor(root.value?.clientWidth ?? 0);
+  // A column that is not laid out yet has no width; the resize observer
+  // calls back once it does.
+  if (!el || width <= 0) return;
+  lastWidth = width;
+  const { data, layout } = chartParts.value;
+  const sized = buildLayout(layout, width, window.innerHeight);
+  // A new chart starts fresh; a resize redraws in place and keeps the user's
+  // zoom (buildLayout sets a constant uirevision).
+  if (fresh) {
+    await Plotly.newPlot(el, data, sized, config);
   } else {
-    const { data = [], layout: chartLayout = {} } = props.chart;
-    Plotly.newPlot(container.value, data, mergeLayout(chartLayout), { ...config.value });
+    await Plotly.react(el, data, sized, config);
   }
+  await correctHeight(el, width < NARROW_WIDTH);
 };
+
+// Draws run one at a time, in order. A failed draw is logged and does not
+// block the ones queued after it.
+let pending: Promise<void> = Promise.resolve();
+const queueDraw = (fresh: boolean) => {
+  pending = pending.then(() => draw(fresh)).catch((err) => console.error(err));
+};
+
+let resizeTimer: number | undefined;
+const scheduleResize = () => {
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => queueDraw(false), RESIZE_DEBOUNCE_MS);
+};
+
+let observer: ResizeObserver | undefined;
 
 onMounted(() => {
-  createPlot();
+  queueDraw(true);
+  // The column can change width without the window doing so (the settings
+  // panel moving at a breakpoint). Height changes are ours, so skip them.
+  observer = new ResizeObserver((entries) => {
+    const width = Math.floor(entries[0]?.contentRect.width ?? 0);
+    if (width !== lastWidth) scheduleResize();
+  });
+  if (root.value) observer.observe(root.value);
+  // The height cap depends on the window height, which the observer misses.
+  window.addEventListener('resize', scheduleResize);
+});
+
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  window.removeEventListener('resize', scheduleResize);
+  window.clearTimeout(resizeTimer);
+  if (plotlyView.value) Plotly.purge(plotlyView.value);
 });
 
 watch(
   () => props.chart,
-  () => {
-    updatePlot();
-  }
+  () => queueDraw(true)
 );
 </script>
 
+<style scoped>
+.plotly-view {
+  width: 100%;
+}
+
+/* Matches the in-figure captions these replace: plotly's font, 11px, gray,
+   ragged left and flush right. */
+.plotly-view__notices {
+  padding-top: 0.5rem;
+  text-align: right;
+  color: gray;
+  font-family: 'Open Sans', verdana, arial, sans-serif;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* Balanced lines, so a wrapped notice never leaves a word or two ("of 21")
+   alone on its last line. Browsers without text-wrap fall back to greedy
+   wrapping. */
+.plotly-view__notice {
+  margin: 0;
+  text-wrap: balance;
+}
+
+/* Only a readout's stat groups are kept whole; a plain sentence (the grid
+   suggestion, the decimation and transform notes) wraps between words. */
+.plotly-view__notice-group {
+  white-space: nowrap;
+}
+</style>
