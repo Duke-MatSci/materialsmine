@@ -72,7 +72,7 @@ async function findFile (req) {
   const foundFile = await selectFile(filesDirectoryValue, parsedFileName);
 
   if (!foundFile) {
-    throw new Error('File not found');
+    throw Object.assign(new Error('File not found'), { statusCode: 404 });
   }
 
   const filePath = path.join(filesDirectoryValue, parsedFileName);

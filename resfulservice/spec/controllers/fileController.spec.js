@@ -1,3 +1,7 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { PassThrough } = require('stream');
 const { expect } = require('chai');
 const sinon = require('sinon');
 const { logger } = require('../common/utils');
@@ -17,6 +21,7 @@ const DatasetFileManager = require('../../src/utils/curation-utility');
 const latency = require('../../src/middlewares/latencyTimer');
 const minioClient = require('../../src/utils/minio');
 const fsFiles = require('../../src/models/fsFiles');
+const { SupportedFileTypes } = require('../../config/constant');
 
 describe('File Controller Unit Tests:', function () {
   afterEach(() => sinon.restore());
@@ -171,6 +176,196 @@ describe('File Controller Unit Tests:', function () {
       sinon.stub(FileController, 'connectToMongoBucket').throws();
       await FileController.fileContent(req, res, nextSpy);
       sinon.assert.calledOnce(nextSpy);
+    });
+  });
+
+  context('fileContent download headers and missing files', () => {
+    let filesDirectory;
+
+    before(() => {
+      filesDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-download-'));
+    });
+
+    after(() => {
+      fs.rmSync(filesDirectory, { recursive: true, force: true });
+    });
+
+    // Fresh req/res/next per call so the shared fixtures above stay untouched.
+    const makeReq = (fileId, query) => ({
+      logger,
+      env: { FILES_DIRECTORY: filesDirectory },
+      params: { fileId },
+      query
+    });
+
+    const makeRes = () => {
+      const res = new PassThrough();
+      res.headers = {};
+      const record = (name, value) => {
+        res.headers[String(name).toLowerCase()] = value;
+        return res;
+      };
+      res.setHeader = sinon.spy(record);
+      res.set = sinon.spy(record);
+      res.header = sinon.spy(record);
+      res.get = (name) => res.headers[String(name).toLowerCase()];
+      res.status = sinon.stub().returns(res);
+      res.json = sinon.stub().returns(res);
+      res.send = sinon.stub().returns(res);
+      res.resume();
+      return res;
+    };
+
+    const fakeStream = () => ({ pipe: sinon.spy() });
+
+    const s3Error = (code, message) =>
+      Object.assign(new Error(message), { name: 'S3Error', code });
+
+    const downloadFromDisk = async (fileId) => {
+      fs.writeFileSync(path.join(filesDirectory, fileId), 'content');
+      const res = makeRes();
+      const nextSpy = sinon.spy();
+      await FileController.fileContent(
+        makeReq(fileId, { isFileStore: 'true' }),
+        res,
+        nextSpy
+      );
+      return { res, nextSpy };
+    };
+
+    // Each call resolves a new stream, as the real client does per request.
+    const stubMinioObjects = () =>
+      sinon.stub(minioClient, 'getObject').callsFake(async () => fakeStream());
+
+    const downloadFromMinio = async (fileId) => {
+      const res = makeRes();
+      const nextSpy = sinon.spy();
+      await FileController.fileContent(
+        makeReq(fileId, { isStore: 'true' }),
+        res,
+        nextSpy
+      );
+      return { res, nextSpy };
+    };
+
+    beforeEach(() => {
+      sinon.stub(latency, 'latencyCalculator').returns(true);
+    });
+
+    const pinned = {
+      txt: 'text/plain',
+      webp: 'image/webp',
+      zip: 'application/zip'
+    };
+
+    Object.entries(pinned).forEach(([ext, mime]) => {
+      it(`sends Content-Type ${mime} for a .${ext} file from disk`, async () => {
+        const { res, nextSpy } = await downloadFromDisk(`report.${ext}`);
+        sinon.assert.notCalled(nextSpy);
+        expect(res.get('Content-Type')).to.equal(mime);
+      });
+
+      it(`sends Content-Type ${mime} for a .${ext} object from minio`, async () => {
+        stubMinioObjects();
+        const { res, nextSpy } = await downloadFromMinio(`report.${ext}`);
+        sinon.assert.notCalled(nextSpy);
+        expect(res.get('Content-Type')).to.equal(mime);
+      });
+    });
+
+    it('sends a non-empty Content-Type for every supported extension from disk', async () => {
+      const missing = [];
+      for (const ext of new Set(SupportedFileTypes)) {
+        const { res, nextSpy } = await downloadFromDisk(`every.${ext}`);
+        const type = res.get('Content-Type');
+        if (nextSpy.called || typeof type !== 'string' || !type) {
+          missing.push(ext);
+        }
+      }
+      expect(missing).to.deep.equal([]);
+    });
+
+    it('sends a non-empty Content-Type for every supported extension from minio', async () => {
+      const missing = [];
+      stubMinioObjects();
+      for (const ext of new Set(SupportedFileTypes)) {
+        const { res, nextSpy } = await downloadFromMinio(`every.${ext}`);
+        const type = res.get('Content-Type');
+        if (nextSpy.called || typeof type !== 'string' || !type) {
+          missing.push(ext);
+        }
+      }
+      expect(missing).to.deep.equal([]);
+    });
+
+    // Headers these extensions get today; .xls is deliberately left unpinned.
+    const unchanged = {
+      csv: 'text/csv',
+      png: 'image/png',
+      jpg: 'image/jpg',
+      jpeg: 'image/jpeg',
+      tiff: 'image/tiff',
+      tif: 'image/tif',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      tsv: 'text/tab-separated-values'
+    };
+
+    it('keeps the Content-Type already sent for other extensions on both branches', async () => {
+      stubMinioObjects();
+      const sent = { disk: {}, minio: {} };
+      for (const ext of Object.keys(unchanged)) {
+        sent.disk[ext] = (await downloadFromDisk(`kept.${ext}`)).res.get('Content-Type');
+        sent.minio[ext] = (await downloadFromMinio(`kept.${ext}`)).res.get('Content-Type');
+      }
+      expect(sent).to.deep.equal({ disk: unchanged, minio: unchanged });
+    });
+
+    it('sends application/octet-stream for an extensionless minio object', async () => {
+      stubMinioObjects();
+      const { res, nextSpy } = await downloadFromMinio('png');
+      sinon.assert.notCalled(nextSpy);
+      expect(res.get('Content-Type')).to.equal('application/octet-stream');
+    });
+
+    ['NoSuchKey', 'NotFound'].forEach((code) => {
+      it(`passes a 404 to next when minio rejects with ${code}`, async () => {
+        sinon
+          .stub(minioClient, 'getObject')
+          .rejects(s3Error(code, 'The specified key does not exist.'));
+        const nextSpy = sinon.spy();
+        await FileController.fileContent(
+          makeReq('deleted.png', { isStore: 'true' }),
+          makeRes(),
+          nextSpy
+        );
+        sinon.assert.calledOnce(nextSpy);
+        expect(nextSpy.firstCall.args[0].statusCode).to.equal(404);
+      });
+    });
+
+    it('passes a 500 to next when minio rejects for a reason other than a missing object', async () => {
+      sinon
+        .stub(minioClient, 'getObject')
+        .rejects(s3Error('NoSuchBucket', 'The specified bucket does not exist'));
+      const nextSpy = sinon.spy();
+      await FileController.fileContent(
+        makeReq('present.png', { isStore: 'true' }),
+        makeRes(),
+        nextSpy
+      );
+      sinon.assert.calledOnce(nextSpy);
+      expect(nextSpy.firstCall.args[0].statusCode).to.equal(500);
+    });
+
+    it('passes a 404 to next when the file is not on disk', async () => {
+      const nextSpy = sinon.spy();
+      await FileController.fileContent(
+        makeReq('absent.csv', { isFileStore: 'true' }),
+        makeRes(),
+        nextSpy
+      );
+      sinon.assert.calledOnce(nextSpy);
+      expect(nextSpy.firstCall.args[0].statusCode).to.equal(404);
     });
   });
 
