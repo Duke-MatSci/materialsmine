@@ -252,6 +252,16 @@ class DeleteNanopubRouteTests(unittest.TestCase):
         self.assertEqual(resp.get_json()['message'], 'ok')
         self.assertEqual(resp.headers.get('responseId'), REQ_ID)
 
+    def test_missing_nanopub_delete_carries_request_id_header(self):
+        """The 200 answer for a nanopub with no graphs also carries the
+        responseId header set to the token's reqId."""
+        self.fuseki.seed_nanopub(NP + 'xyz')
+
+        resp = self.delete(NP + 'missing')
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers.get('responseId'), REQ_ID)
+
 
 if __name__ == '__main__':
     unittest.main()
