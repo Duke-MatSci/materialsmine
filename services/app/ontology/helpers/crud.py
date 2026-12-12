@@ -151,14 +151,25 @@ def upsert_np_graphs_strict_transaction(
         }
 
 
+def _stage_failure(stage: str, status: int, error: str):
+    """(False, report) for a delete that failed at the given stage."""
+    return False, {
+        "ok": False,
+        "stage": stage,
+        "status": status,
+        "graphs_deleted": [],
+        "error": error,
+    }
+
+
 def delete_np_graphs(
     entity_uri: str,
     timeout: int = 120,
 ) -> Tuple[bool, Dict[str, Any]]:
     """
     Delete all nanopub named graphs for entity_uri.
-    Our nanopub graphs now follow a known pattern (#head, #assertion, #provenance, #pubinfo),
-    so we clear them directly without a discovery query.
+    Our nanopub graphs follow a known pattern (#head, #assertion, #provenance, #pubinfo),
+    so we ask which of those four exist and clear only those.
     Returns (ok, report).
     """
     base = Config.FUSEKI_BASE_URL or "http://host.docker.internal:3032"
@@ -167,10 +178,41 @@ def delete_np_graphs(
     pwd = Config.FUSEKI_PWD
     auth = (user, pwd) if user and pwd else None
 
+    query_endpoint = f"{base}/{dataset}/query"
     update_endpoint = f"{base}/{dataset}/update"
 
     NP_SUFFIXES = ["#head", "#assertion", "#provenance", "#pubinfo"]
     graph_uris = [f"{entity_uri}{s}" for s in NP_SUFFIXES]
+
+    # Ask only about the four known graphs, never list every named graph.
+    values = " ".join(f"<{g}>" for g in graph_uris)
+    discovery = (
+        f"SELECT DISTINCT ?g WHERE {{ VALUES ?g {{ {values} }} "
+        f"GRAPH ?g {{ ?s ?p ?o }} }}"
+    )
+    try:
+        r = requests.post(
+            query_endpoint,
+            data={"query": discovery},
+            headers={"Accept": "application/sparql-results+json"},
+            auth=auth,
+            timeout=timeout,
+        )
+        if not 200 <= r.status_code < 300:
+            return _stage_failure("discovery", r.status_code, r.text)
+        found = {
+            b["g"]["value"] for b in r.json()["results"]["bindings"]
+        }
+    except Exception as e:
+        return _stage_failure("discovery", 0, str(e))
+    graph_uris = [g for g in graph_uris if g in found]
+    if not graph_uris:
+        return True, {
+            "ok": True,
+            "status": r.status_code,
+            "graphs_deleted": [],
+            "error": None,
+        }
 
     clears = [f"CLEAR SILENT GRAPH <{g}>" for g in graph_uris]
     update_body = ";\n".join(clears) + "\n"
@@ -191,10 +233,4 @@ def delete_np_graphs(
             "error": None if ok else r.text,
         }
     except Exception as e:
-        return False, {
-            "ok": False,
-            "stage": "update",
-            "status": 0,
-            "graphs_deleted": [],
-            "error": str(e),
-        }
+        return _stage_failure("update", 0, str(e))

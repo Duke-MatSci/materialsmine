@@ -190,7 +190,10 @@ def cleanup_inferred_types(entity_uri: str, logger=None) -> Tuple[bool, Dict[str
     nanopub's entity URI (covers the base ID and all fragment paths).
     """
     sparql = f"""
-    DELETE WHERE {{
+    DELETE {{
+        GRAPH <{INFERRED_GRAPH}> {{ ?x a ?type }}
+    }}
+    WHERE {{
         GRAPH <{INFERRED_GRAPH}> {{
             ?x a ?type .
             FILTER (STRSTARTS(STR(?x), "{entity_uri}"))
