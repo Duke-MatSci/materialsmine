@@ -186,9 +186,10 @@ def delete_np_graphs(
 
     # Ask only about the four known graphs, never list every named graph.
     values = " ".join(f"<{g}>" for g in graph_uris)
+    # FILTER EXISTS stops at a graph's first triple instead of reading them all.
     discovery = (
-        f"SELECT DISTINCT ?g WHERE {{ VALUES ?g {{ {values} }} "
-        f"GRAPH ?g {{ ?s ?p ?o }} }}"
+        f"SELECT ?g WHERE {{ VALUES ?g {{ {values} }} "
+        f"FILTER EXISTS {{ GRAPH ?g {{ ?s ?p ?o }} }} }}"
     )
     try:
         r = requests.post(
