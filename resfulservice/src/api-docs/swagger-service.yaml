@@ -172,6 +172,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Missing-Input-Error'
+        '403':
+          description: If user is forbidden from using the service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forbidden-Error'
         '500':
           description: Elastic search upstream server response error
           content:
@@ -970,6 +976,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Unauthorized-Error'
+
+        '403':
+          description: If user is forbidden from using the service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forbidden-Error'
 
         '500':
           description: Internal Server Error
@@ -2081,6 +2094,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Unauthorized-Error'
+        '403':
+          description: If user is forbidden from using the service
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Forbidden-Error'
         '500':
           description: Internal Server Error
           content:

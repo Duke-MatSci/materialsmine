@@ -120,6 +120,7 @@ describe('Manage Service Controller Unit Tests:', function () {
   context('chemPropsSeed', () => {
     it('should return a 500 server error when chemprops server is not accessible', async function () {
       req.originalUrl = '/nm/chemprops/init';
+      req.user = { roles: userRoles.isAdmin };
       const nextSpy = sinon.spy();
       sinon.stub(axios, 'request').throws();
       sinon.stub(latency, 'latencyCalculator').returns(true);
