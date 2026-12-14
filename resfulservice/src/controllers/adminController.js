@@ -28,20 +28,6 @@ exports.initializeElasticSearch = async (req, res, next) => {
 };
 
 /**
- * Redirect admin user to object store
- * @param {*} req
- * @param {*} res
- * @param {*} next
- * @returns {*} redirect
- */
-exports.loadObjectStore = async (req, res, next) => {
-  const log = req.logger;
-  log.info('loadObjectStore(): Function entry');
-
-  return res.redirect(`http://localhost:${req.env.MINIO_CONSOLE_PORT}`);
-};
-
-/**
  * Insert doc into Elastic Search
  * @param {*} req
  * @param {*} res

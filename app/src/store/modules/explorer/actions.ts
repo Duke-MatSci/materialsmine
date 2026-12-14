@@ -175,6 +175,9 @@ export default {
       const response = (await req?.json()) ?? null;
       if (!response || req.status !== 200) {
         const statusCode = req?.status;
+        if (statusCode === 401) {
+          dispatch('auth/sessionExpired', null, { root: true });
+        }
         const message = statusCode === 500 ? 'Internal Server Error' : response?.message;
         const error: any = new Error(message ?? 'Something went wrong!');
         error.cause = statusCode;
@@ -207,6 +210,10 @@ export default {
       }
     } catch (err: any) {
       if (gen !== state.dynamfitResetCount) return;
+      // An expired session already put up its own prompt, with a Log in button
+      // that a second snackbar would only overwrite — and retrying with the
+      // dead token would just fail again.
+      if (err?.cause === 401) return;
       const snackbar: any = { message: err.message, type: 'error' };
       if (err?.cause === 400) {
         snackbar.duration = 3000;

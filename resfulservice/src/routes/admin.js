@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
 const AdminController = require('../controllers/adminController');
-const loginController = require('../controllers/loginController');
 const isAuth = require('../middlewares/isAuth');
 const isAdmin = require('../middlewares/isAdmin');
 const { latencyTimer } = require('../middlewares/latencyTimer');
@@ -28,7 +27,7 @@ router
 
 router
   .route('/deployment/tags')
-  .get(isAuth, latencyTimer, AdminController.deploymentTags);
+  .get(isAuth, isAdmin, latencyTimer, AdminController.deploymentTags);
 
 router
   .route('/deployment/general')
@@ -40,8 +39,6 @@ router
 
 router
   .route('/deployment/status/:deploymentType')
-  .get(isAuth, latencyTimer, AdminController.deploymentStatus);
+  .get(isAuth, isAdmin, latencyTimer, AdminController.deploymentStatus);
 
-// Note: Not in use. Deprecated for authService.js route.
-router.route('/login').post(loginController.login);
 module.exports = router;
