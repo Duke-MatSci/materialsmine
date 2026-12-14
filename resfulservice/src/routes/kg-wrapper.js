@@ -15,7 +15,7 @@ const { getInternal } = require('../middlewares/isInternal');
 const { isKnowledgeCached } = require('../middlewares/knowledge-cache');
 const { validateFavoriteChart } = require('../middlewares/validations');
 const { latencyTimer } = require('../middlewares/latencyTimer');
-const { validateIsAdmin } = require('../middlewares/validations');
+const isAdmin = require('../middlewares/isAdmin');
 const {
   addFavoriteChart,
   getFavoriteCharts,
@@ -57,7 +57,7 @@ router.route('/instance').get(getInstanceFromKnowledgeGraph);
 router
   .route('/sparql')
   .post(isAuth, isKnowledgeCached, getSparql)
-  .delete(isAuth, validateIsAdmin, getSparql)
+  .delete(isAuth, isAdmin, getSparql)
   .get(isKnowledgeCached, getSparql);
 
 router.route('/getdoi/:doi([^/]*)').get(getDoiInfo);
