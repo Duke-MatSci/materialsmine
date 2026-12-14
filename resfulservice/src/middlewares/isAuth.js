@@ -1,5 +1,5 @@
 const { decodeToken } = require('../utils/jwtService');
-const { deleteFile } = require('../utils/fileManager');
+const { deleteUploadedFiles } = require('../utils/fileManager');
 const { errorWriter } = require('../utils/logWriter');
 
 module.exports = (req, res, next) => {
@@ -16,7 +16,9 @@ module.exports = (req, res, next) => {
     decodedToken = decodeToken(req, token);
   } catch (err) {
     deleteUploadedFiles(req);
-    throw errorWriter(req, err, 'isAuth.js', 500);
+    // decodeToken() classifies the failure: 401 when the token itself is at
+    // fault (expired, malformed, bad signature), 500 for anything else.
+    throw errorWriter(req, err, 'isAuth.js', err.statusCode);
   }
   if (!decodedToken) {
     // log.error('isAuth.js(): 401 - decodedToken not found after jwt decode');
@@ -27,12 +29,4 @@ module.exports = (req, res, next) => {
   req.userId = decodedToken.userId;
   req.user = decodedToken;
   next();
-};
-
-const deleteUploadedFiles = (req) => {
-  if (req.files?.uploadfile) {
-    req.files.uploadfile.forEach(({ path }) => {
-      deleteFile(path, req);
-    });
-  }
 };

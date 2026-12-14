@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const curationController = require('../controllers/curationController');
 const isAuth = require('../middlewares/isAuth');
+const isAdmin = require('../middlewares/isAdmin');
 const { latencyTimer } = require('../middlewares/latencyTimer');
 const {
   validateXlsxObjectUpdate,
@@ -73,7 +74,7 @@ router
 
 router
   .route('/publish')
-  .post(isAuth, latencyTimer, curationController.curationETL);
+  .post(isAuth, isAdmin, latencyTimer, curationController.curationETL);
 
 router
   .route('/publishsdd')
@@ -93,6 +94,6 @@ router
 
 router
   .route('/dataset/:id/submit-kg')
-  .post(isAuth, latencyTimer, curationController.submitDatasetToKG);
+  .post(isAuth, isAdmin, latencyTimer, curationController.submitDatasetToKG);
 
 module.exports = router;

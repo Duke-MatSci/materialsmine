@@ -194,6 +194,39 @@ export default {
     context.commit('setAutoLogout');
   },
 
+  // A token the server has already rejected. Clear it, but leave the user where
+  // they are: the tools and curation pages are `requiresAuth`, so the ordinary
+  // logout would redirect mid-task and throw away work still on screen — which
+  // is also why this doesn't reuse forceLogout() from @/modules/auth-utils.
+  // The snackbar carries no duration, so it persists with its Log in button
+  // until the user acts on it.
+  sessionExpired(context: any): void {
+    clearAuthStorage();
+    clearTimeout(timer);
+
+    context.commit('setUser', {
+      token: null,
+      userId: null,
+      displayName: null,
+      isAdmin: false,
+      surName: null,
+      givenName: null,
+    });
+    context.commit('setAutoLogout');
+
+    context.commit(
+      'setSnackbar',
+      {
+        message: 'Your session expired. Please log in again.',
+        callToActionText: 'Log in',
+        action: () => {
+          window.location.href = '/secure';
+        },
+      },
+      { root: true }
+    );
+  },
+
   notifyUser(context: any): void {
     context.commit(
       'setSnackbar',

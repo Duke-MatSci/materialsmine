@@ -8,8 +8,6 @@ const {
 const {
   Types: { ObjectId }
 } = require('mongoose');
-const { userRoles } = require('../../config/constant');
-const { errorWriter } = require('../utils/logWriter');
 const { SupportedFileTypes } = require('../../config/constant');
 
 exports.validateImageType = [
@@ -104,10 +102,6 @@ function validationErrorHandler (req, res, next) {
   }
   return next();
 }
-
-exports.validateIsAdmin = (req, res, next) =>
-  !req.user?.roles === userRoles.isAdmin &&
-  next(errorWriter(req, 'User is forbidden', 'validateIsAdmin', 403));
 
 exports.validateXlsxObjectDelete = [
   query('xlsxObjectId')

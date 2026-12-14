@@ -72,7 +72,7 @@ async function findFile (req) {
   const foundFile = await selectFile(filesDirectoryValue, parsedFileName);
 
   if (!foundFile) {
-    throw new Error('File not found');
+    throw Object.assign(new Error('File not found'), { statusCode: 404 });
   }
 
   const filePath = path.join(filesDirectoryValue, parsedFileName);
@@ -82,4 +82,21 @@ async function findFile (req) {
   return { fileStream: fs.createReadStream(filePath), ext };
 }
 
-module.exports = { deleteFile, findFile, deleteFolder, getFileExtension };
+/**
+ * Deletes the files multer stored for a request's `uploadfile` field.
+ */
+const deleteUploadedFiles = (req) => {
+  if (req.files?.uploadfile) {
+    req.files.uploadfile.forEach(({ path }) => {
+      deleteFile(path, req);
+    });
+  }
+};
+
+module.exports = {
+  deleteFile,
+  deleteUploadedFiles,
+  findFile,
+  deleteFolder,
+  getFileExtension
+};

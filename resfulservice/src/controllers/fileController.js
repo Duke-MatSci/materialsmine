@@ -14,6 +14,19 @@ const minioClient = require('../utils/minio');
 const { MinioBucket, MetamineBucket } = require('../../config/constant');
 const bucketName = process.env?.MINIO_BUCKET ?? MinioBucket;
 
+// Download types for extensions the shared header map leaves out.
+const DownloadOnlyHeaders = {
+  '.txt': 'text/plain',
+  '.webp': 'image/webp',
+  '.zip': 'application/zip'
+};
+const MissingObjectCodes = ['NoSuchKey', 'NotFound'];
+
+const downloadContentType = (ext) =>
+  SupportedFileResponseHeaders[ext] ??
+  DownloadOnlyHeaders[ext] ??
+  'application/octet-stream';
+
 exports._createEmptyStream = () =>
   new PassThrough(
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAIAQMAAAD+wSzIAAAABlBMVEX///+/v7+jQ3Y5AAAADklEQVQI12P4AIX8EAgALgAD/aNpbtEAAAAASUVORK5CYII'
@@ -50,7 +63,7 @@ exports.fileContent = async (req, res, next) => {
 
       if (req.isInternal) return fileStream;
       latency.latencyCalculator(res);
-      res.setHeader('Content-Type', SupportedFileResponseHeaders[ext]);
+      res.setHeader('Content-Type', downloadContentType(ext));
       return fileStream.pipe(res);
     }
 
@@ -64,10 +77,7 @@ exports.fileContent = async (req, res, next) => {
       }
 
       const { ext } = FileManager.getFileExtension(fileId);
-      res.setHeader(
-        'Content-Type',
-        SupportedFileResponseHeaders[ext ?? 'image/png']
-      );
+      res.setHeader('Content-Type', downloadContentType(ext));
       latency.latencyCalculator(res);
       return dataStream.pipe(res);
     }
@@ -85,12 +95,14 @@ exports.fileContent = async (req, res, next) => {
     latency.latencyCalculator(res);
     downloadStream.pipe(res);
   } catch (error) {
+    const missing =
+      error.statusCode === 404 || MissingObjectCodes.includes(error.code);
     next(
       errorWriter(
         req,
         `${error.message ?? 'Error fetching file'}`,
         'fileContent',
-        500
+        missing ? 404 : 500
       )
     );
   }

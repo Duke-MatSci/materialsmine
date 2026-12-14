@@ -67,6 +67,11 @@ old-app/coverage
 resfulservice/coverage
 resfulservice/.nyc_output
 
+# Ignore build output
+# `pnpm run build` in app/ writes ~54MB to app/dist. It lands on the host even
+# when built in docker, because docker-compose.yml bind-mounts ./app:/app.
+dist/
+
 # Ignore old service files
 old_services
 venv/
