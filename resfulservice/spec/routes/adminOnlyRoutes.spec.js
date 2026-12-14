@@ -105,6 +105,19 @@ const adminOnlyRoutes = [
     path: '/admin/deployment/status/general',
     ran: (s) => s.axiosRequest,
     adminStatus: 200
+  },
+  {
+    method: 'DELETE',
+    path: '/mn/delete-nanopub',
+    ran: (s) => s.axiosRequest,
+    adminStatus: 200
+  },
+  {
+    method: 'DELETE',
+    path: '/knowledge/sparql',
+    body: { query: 'ASK {}' },
+    ran: (s) => s.axiosPost,
+    adminStatus: 200
   }
 ];
 
@@ -157,7 +170,8 @@ describe('Admin-only routes', function () {
         status: 200,
         headers: {},
         data: { results: [{ name: 'latest' }] }
-      })
+      }),
+      axiosPost: sinon.stub(axios, 'post').resolves({ data: { boolean: true } })
     };
   });
 
@@ -233,7 +247,11 @@ describe('Admin-only routes', function () {
   });
 
   context('requests without a token', () => {
-    ['POST /admin/es'].forEach((name) => {
+    [
+      'POST /admin/es',
+      'DELETE /mn/delete-nanopub',
+      'DELETE /knowledge/sparql'
+    ].forEach((name) => {
       const route = adminOnlyRoutes.find((r) => routeName(r) === name);
       it(`answers 401 on ${name} and does not run the handler`, async () => {
         const response = await send(port, route);
