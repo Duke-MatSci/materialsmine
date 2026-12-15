@@ -71,7 +71,7 @@
         </div>
 
         <div v-else>
-          <md-table v-if="!!Object.keys(users).length && !loading" v-model="tableData" md-sort="name"
+          <md-table v-if="!!Object.keys(users).length && !loading" :value="tableData" md-sort="displayName"
             md-sort-order="asc" @md-selected="onSelect">
             <md-table-toolbar>
               <div class="md-toolbar-section-start">

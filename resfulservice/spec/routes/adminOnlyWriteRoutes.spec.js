@@ -71,13 +71,6 @@ const writeRoutes = [
     body: { xml: '<PolymerNanocomposite><ID>L1_S1</ID></PolymerNanocomposite>' },
     ran: (s) => s.transformXmlToNanopub,
     adminStatus: 200
-  },
-  {
-    method: 'POST',
-    path: `/curate/dataset/${xmlId}/submit-kg`,
-    body: { distribution: ['http://files.invalid/data.csv'] },
-    ran: (s) => s.transformSddToNanopub,
-    adminStatus: 200
   }
 ];
 
@@ -126,14 +119,10 @@ describe('Admin-only write routes', function () {
       transformXmlToNanopub: sinon
         .stub(Builder, 'transformXmlToNanopub')
         .resolves(nanopub),
-      transformSddToNanopub: sinon
-        .stub(Builder, 'transformSddToNanopub')
-        .resolves(nanopub),
       serializeAndValidate: sinon
         .stub(Builder, 'serializeAndValidate')
         .resolves({ success: true, result: { id: 'np-1' } }),
       updateStatus: sinon.stub(JobsController, 'updateStatus').resolves({}),
-      indexDataset: sinon.stub(elasticSearch, 'indexDataset').resolves(),
       initES: sinon.stub(elasticSearch, 'initES').resolves({ ok: true }),
       axiosRequest: sinon
         .stub(axios, 'request')
@@ -213,11 +202,6 @@ describe('Admin-only write routes', function () {
         name: 'POST /curate/publish',
         request: { body: {} },
         message: 'Provide "xml" (string/URL) or "xmls" (array).'
-      },
-      {
-        name: `POST /curate/dataset/${xmlId}/submit-kg`,
-        request: { body: {} },
-        message: 'Dataset must have at least one distribution file'
       }
     ].forEach(({ name, request, message }) => {
       const route = findRoute(name);

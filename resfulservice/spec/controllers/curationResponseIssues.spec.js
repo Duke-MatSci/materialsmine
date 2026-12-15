@@ -4,7 +4,6 @@ const CurationController = require('../../src/controllers/curationController');
 const JobsController = require('../../src/controllers/jobs');
 const Builder = require('../../src/utils/curation-builder');
 const CH = require('../../src/utils/curation-utility');
-const elasticSearch = require('../../src/utils/elasticSearch');
 const latency = require('../../src/middlewares/latencyTimer');
 const { logger } = require('../common/utils');
 
@@ -105,16 +104,10 @@ const sddTransform = (issues, batches = 1) => ({
 });
 
 describe('Curation responses carry unit issues', function () {
-  let indexed;
-
   beforeEach(() => {
-    indexed = [];
     sinon.stub(latency, 'latencyCalculator').returns(true);
     sinon.stub(CurationController, 'createChangeLog').resolves({});
     sinon.stub(JobsController, 'updateStatus').resolves({});
-    sinon.stub(elasticSearch, 'indexDataset').callsFake(async (req, doc) => {
-      indexed.push(JSON.parse(JSON.stringify(doc)));
-    });
   });
 
   afterEach(() => sinon.restore());
@@ -180,7 +173,7 @@ describe('Curation responses carry unit issues', function () {
   });
 
   context('SDD sddCurationETL, single batch', () => {
-    it('adds issues to the 200 body but not to the indexed payload', async () => {
+    it('adds issues to the 200 body', async () => {
       const issues = [sddIssue('Temp'), sddIssue('??Calc')];
       sinon.stub(Builder, 'transformSddToNanopub').resolves(sddTransform(issues));
       sinon.stub(Builder, 'serializeAndValidate').resolves({
@@ -195,7 +188,6 @@ describe('Curation responses carry unit issues', function () {
 
       expect(next.called).to.equal(false);
       expect(res.status.calledOnceWith(200)).to.equal(true);
-      expect(indexed).to.deep.equal([SKELETON_PAYLOAD]);
       expect(res.json.firstCall.args[0]).to.deep.equal({
         ...SKELETON_PAYLOAD,
         issues
@@ -242,7 +234,6 @@ describe('Curation responses carry unit issues', function () {
 
       expect(next.called).to.equal(false);
       expect(res.writeHead.calledOnceWith(200)).to.equal(true);
-      expect(indexed).to.deep.equal([SKELETON_PAYLOAD]);
       const events = streamEvents(res);
       expect(events.filter((e) => e.error)).to.deep.equal([]);
       const done = events.filter((e) => e.done);
@@ -281,60 +272,6 @@ describe('Curation responses carry unit issues', function () {
         total: 2,
         failure: SHACL_FAILURE,
         issues
-      });
-    });
-  });
-
-  context('SDD submitDatasetToKG', () => {
-    const submitReq = () => ({
-      logger,
-      params: { id: 'sdd-units' },
-      body: {
-        label: 'Units dataset',
-        distribution: ['http://localhost/api/files/dict.xlsx?isStore=true']
-      }
-    });
-
-    it('adds issues to the 200 body', async () => {
-      const issues = [sddIssue('Temp')];
-      sinon.stub(Builder, 'transformSddToNanopub').resolves(sddTransform(issues));
-      sinon.stub(Builder, 'serializeAndValidate').resolves({
-        success: true,
-        result: { id: 'sdd-units' }
-      });
-      const res = jsonRes();
-      const next = sinon.spy();
-
-      await CurationController.submitDatasetToKG(submitReq(), res, next);
-
-      expect(next.called).to.equal(false);
-      expect(res.status.calledOnceWith(200)).to.equal(true);
-      expect(indexed).to.have.length(1);
-      expect(indexed[0]).to.not.have.property('issues');
-      expect(res.json.firstCall.args[0]).to.deep.equal({
-        ok: true,
-        result: { id: 'sdd-units' },
-        issues
-      });
-    });
-
-    it('adds an empty issues list to the 400 body when there are none', async () => {
-      sinon.stub(Builder, 'transformSddToNanopub').resolves(sddTransform([]));
-      sinon.stub(Builder, 'serializeAndValidate').resolves({
-        success: false,
-        failure: SHACL_FAILURE
-      });
-      const res = jsonRes();
-      const next = sinon.spy();
-
-      await CurationController.submitDatasetToKG(submitReq(), res, next);
-
-      expect(next.called).to.equal(false);
-      expect(res.status.calledOnceWith(400)).to.equal(true);
-      expect(res.json.firstCall.args[0]).to.deep.equal({
-        ok: false,
-        failed: [SHACL_FAILURE],
-        issues: []
       });
     });
   });

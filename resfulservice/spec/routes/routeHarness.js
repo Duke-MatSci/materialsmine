@@ -9,6 +9,7 @@ const curationRoutes = require('../../src/routes/curation');
 const pixelatedRoutes = require('../../src/routes/pixelated');
 const managedServiceRoutes = require('../../src/routes/managed-service');
 const jobsRoutes = require('../../src/routes/jobs');
+const knowledgeRoutes = require('../../src/routes/kg-wrapper');
 const invalidRoutes = require('../../src/routes/invalid');
 const { signToken } = require('../../src/utils/jwtService');
 
@@ -50,6 +51,7 @@ const buildApp = ({ filesDirectory } = {}) => {
   app.use('/pixelated', pixelatedRoutes);
   app.use('/mn', managedServiceRoutes);
   app.use('/jobs', jobsRoutes);
+  app.use('/knowledge', knowledgeRoutes);
   app.use('/*', invalidRoutes);
   app.use((error, req, res, next) => {
     res

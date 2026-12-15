@@ -92,8 +92,4 @@ router
   .route('/dataset/:id')
   .delete(isAuth, latencyTimer, curationController.deleteDataset);
 
-router
-  .route('/dataset/:id/submit-kg')
-  .post(isAuth, isAdmin, latencyTimer, curationController.submitDatasetToKG);
-
 module.exports = router;
