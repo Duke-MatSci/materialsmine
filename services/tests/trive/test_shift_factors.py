@@ -969,6 +969,17 @@ class TestTtsFrequencyToTemperatureV2(unittest.TestCase):
             tts_frequency_to_temperature_V2(df, 'manual', shiftData=None)
         self.assertIn('no shift-factor file', str(ctx.exception))
 
+    def test_bt_without_a_table_raises_value_error(self):
+        """'BT' needs a temperature sweep's own moduli, so a master curve
+        with no shift table is a ValueError naming Booij-Thoone."""
+        df = self._master_df([0.1, 1.0, 10.0])
+        with self.assertRaises(ValueError) as ctx:
+            tts_frequency_to_temperature_V2(df, 'BT', Tg=30.0)
+        message = str(ctx.exception)
+        self.assertIn('Thoone', message)
+        self.assertIn('temperature', message.lower())
+        self.assertIn('file', message.lower())
+
     def test_shift_table_without_Temperature_raises(self):
         df = self._master_df([0.1, 1.0, 10.0])
         with self.assertRaises(ValueError) as ctx:

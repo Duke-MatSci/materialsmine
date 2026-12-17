@@ -35,8 +35,10 @@ import os
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 import sys
 import json
+import shutil
 import tempfile
 import numpy as np
+import pandas as pd
 from unittest.mock import patch
 
 # Append the directory above 'tests' to sys.path to find the 'app' module
@@ -46,11 +48,12 @@ from app.trive import RELATIVE_ERROR_DEFAULT, SMOOTHNESS_DEFAULT
 from app.trive.fit import smooth_prony_fit
 from app.trive.prony import prony_terms_for_span
 from app.trive.shift import wlf_shift, hybrid_shift
-from app.trive.calibration import peak_edge_warning
+from app.trive.calibration import estimate_tg, peak_edge_warning
+from app.trive.tts import tts_frequency_to_temperature_V2
 from app.config import Config
 from app.utils.util import upload_init
 
-from ._paths import TRIVE_FILES_DIR
+from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
 from ._route_helpers import make_app, make_token
 from ._figure_lines import facet_axes, names_number, vertical_lines
 from ._tc_scan import assert_search_properties
@@ -670,8 +673,7 @@ class TestExtractRoute(unittest.TestCase):
         table = response['shift-table']
         shift_rows = upload_init(self._SHIFT_FILE, 'shift')
         self.assertEqual(len(table), len(shift_rows['a_T']))
-        self.assertEqual(set(table[0]),
-                         {'Temperature', 'a_T (measured)', 'a_T (model)'})
+        self.assertEqual(list(table[0]), ['Temperature', 'a_T'])
 
     def test_frequency_wlf_with_shift_file_draws_fit_curve_and_stamp(self):
         """
@@ -1329,6 +1331,232 @@ class TestExtractRouteEstimateWarnings(unittest.TestCase):
                 self.assertIn('No peaks found',
                               json.loads(resp.data)['message'])
 
+
+class TestExtractRouteBooijThoone(unittest.TestCase):
+    """
+    E2E: transform_method 'BT' through POST /tri-ve/extract/. The bundled
+    DGEBA-IPDA sweep and synthetic ramps are copied or written to a temporary
+    files directory; the frequency-domain cases use the agilus30 master
+    curve and its shift factors.
+    """
+
+    _orig_files_dir = None
+    _tmpdir = None
+    DGEBA = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
+    DGEBA_TABLE = 'dgeba-ipd-wide-bar-170C_shiftfactors.tsv'
+    MASTER = 'agilus30 (8) master curve 20C.txt'
+    MASTER_TABLE = 'agilus30 (8) shift factors 20C clean.txt'
+    EDGE = 'bt_edge_peak.tsv'
+    PEAKLESS = 'bt_peakless.tsv'
+    PEAKLESS_TABLE = 'bt_peakless_shift.tsv'
+    # DGEBA-IPDA at its tan delta peak drops its 4 hottest of 95 rows.
+    N_ROWS, N_KEPT, HOT_EDGE = 95, 91, 195.98
+    TG_TYPED = 155.74
+
+    @classmethod
+    def setUpClass(cls):
+        cls._orig_files_dir = Config.FILES_DIRECTORY
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        tmp = cls._tmpdir.name
+        for name in (cls.DGEBA, cls.DGEBA_TABLE):
+            shutil.copy(os.path.join(DYNAMFIT_DIR, name), tmp)
+        for name in (cls.MASTER, cls.MASTER_TABLE):
+            shutil.copy(os.path.join(TRIVE_FILES_DIR, name), tmp)
+        T = np.arange(0.0, 81.0, 2.0)
+        # tan delta peaks at 78 C, inside the 5 C edge margin.
+        cls._write(cls.EDGE, T, 9.0 - 0.004 * T,
+                   0.1 + 0.3 * np.exp(-((T - 78.0) / 4.0) ** 2))
+        # tan delta only rises with T: no peak.
+        cls._write(cls.PEAKLESS, T, 9.0 - 0.01 * T, 0.01 + 0.0001 * T)
+        with open(os.path.join(tmp, cls.PEAKLESS_TABLE), 'w') as f:
+            for T_row, log_a_T in zip(np.arange(0.0, 81.0, 10.0),
+                                      np.linspace(2.0, -2.0, 9)):
+                f.write(f'{T_row:.1f}\t{10.0 ** log_a_T:.6e}\n')
+        Config.FILES_DIRECTORY = tmp
+        Config.SECRET_KEY = 'test-secret'
+        cls.client = make_app().test_client()
+        cls.headers = {
+            'Authorization': f'Bearer {make_token()}',
+            'Content-Type': 'application/json',
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        Config.FILES_DIRECTORY = cls._orig_files_dir
+        cls._tmpdir.cleanup()
+
+    @classmethod
+    def _write(cls, name, T, log10_modulus, tan_delta):
+        delta = np.arctan(tan_delta)
+        modulus = 10.0 ** log10_modulus
+        with open(os.path.join(cls._tmpdir.name, name), 'w') as f:
+            for row in zip(T, modulus * np.cos(delta),
+                           modulus * np.sin(delta)):
+                f.write('{:.1f}\t{:.6e}\t{:.6e}\n'.format(*row))
+
+    def _post(self, file_name, **overrides):
+        body = {'file_name': file_name, 'domain': 'temperature',
+                'number_of_prony': 10, 'smoothness': 0.1,
+                'transform_method': 'BT'}
+        body.update(overrides)
+        return self.client.post('/tri-ve/extract/', data=json.dumps(body),
+                                headers=self.headers)
+
+    def _ok(self, resp):
+        self.assertEqual(resp.status_code, 200, resp.data[:400])
+        return json.loads(resp.data)['response']
+
+    def _refused(self, resp):
+        self.assertEqual(resp.status_code, 400, resp.data[:400])
+        return json.loads(resp.data)['message']
+
+    def test_unknown_transform_method_message_lists_bt(self):
+        """The 400 for an unknown transform method names 'BT'."""
+        message = self._refused(self._post(self.DGEBA,
+                                           transform_method='nope'))
+        self.assertRegex(message, r'\bBT\b')
+
+    def test_frequency_domain_bt_returns_400_pointing_to_a_shift_file(self):
+        """A master curve under 'BT' is a 400 saying Booij-Thoone needs the
+        temperature sweep and pointing to a shift-factor file, with or
+        without one sent; V2's refusal carries the same text."""
+        try:
+            tts_frequency_to_temperature_V2(pd.DataFrame({
+                'Frequency': [0.1, 1.0, 10.0], "E'": [100.0] * 3,
+                "E''": [10.0] * 3}), 'BT')
+            v2_message = None
+        except Exception as exc:
+            v2_message = str(exc)
+        cases = {
+            'bare': {},
+            'shift_file_name': {'shift_file_name': self.MASTER_TABLE},
+            'shift_reference_file': {
+                'shift_reference_file': self.MASTER_TABLE},
+        }
+        for case, extra in cases.items():
+            with self.subTest(case=case):
+                message = self._refused(self._post(
+                    self.MASTER, domain='frequency', Tg=20.0, **extra))
+                self.assertIn('Thoone', message)
+                self.assertIn('temperature', message.lower())
+                self.assertIn('file', message.lower())
+                self.assertEqual(message, v2_message)
+
+    def test_typed_tg_is_the_reference_and_the_drop_is_reported(self):
+        """A typed Tg is echoed as the reference; the warnings name the 4 of
+        95 rows dropped above 195.98 C; the table is 91 two-key rows."""
+        response = self._ok(self._post(self.DGEBA, Tg=self.TG_TYPED))
+        self.assertEqual(response['Tg'], self.TG_TYPED)
+        warnings = response['warnings']
+        self.assertEqual(len(warnings), 1, warnings)
+        for value in (self.N_ROWS - self.N_KEPT, self.N_ROWS,
+                      self.HOT_EDGE):
+            self.assertTrue(names_number(warnings[0], value),
+                            (value, warnings[0]))
+        table = response['shift-table']
+        self.assertEqual(len(table), self.N_KEPT)
+        self.assertTrue(all(list(r) == ['Temperature', 'a_T']
+                            for r in table), table[:2])
+
+    def test_blank_tg_takes_the_tan_delta_peak_as_tg_estimate_does(self):
+        """Tg absent, null or '' (and Tg_estimate over a typed Tg) answer
+        exactly as Tg_estimate does, the peak-edge warning included."""
+        with patch.object(Config, 'FILES_DIRECTORY', self._tmpdir.name):
+            upload = upload_init(self.EDGE, 'temperature')
+        peak, edge_warning = estimate_tg(
+            upload['Temperature'], upload['E Storage'], upload['E Loss'])
+        self.assertIsNotNone(edge_warning)
+        estimated = self._ok(self._post(self.EDGE, Tg_estimate=True))
+        self.assertEqual(estimated['Tg'], peak)
+        self.assertEqual(estimated['warnings'][0], edge_warning)
+        cases = {
+            'absent': {},
+            'null': {'Tg': None},
+            'empty': {'Tg': ''},
+            'estimate over typed': {'Tg': 30.0, 'Tg_estimate': True},
+        }
+        for case, extra in cases.items():
+            with self.subTest(case=case):
+                response = self._ok(self._post(self.EDGE, **extra))
+                self.assertEqual(response['Tg'], peak)
+                self.assertEqual(response['warnings'],
+                                 estimated['warnings'])
+                self.assertEqual(response['shift-table'],
+                                 estimated['shift-table'])
+
+    def test_typed_tg_outside_the_sweep_or_where_the_loss_is_low_is_400(
+            self):
+        """Tg 0 (typed, not blank) and 250 lie outside DGEBA-IPDA's sweep;
+        at 199.38 tan delta is below the floor. Each is a 400 saying so."""
+        for Tg in (0, 250.0):
+            with self.subTest(Tg=Tg):
+                message = self._refused(self._post(self.DGEBA, Tg=Tg))
+                self.assertIn('outside', message)
+        message = self._refused(self._post(self.DGEBA, Tg=199.38))
+        self.assertIn('loss', message.lower())
+
+    def test_peakless_sweep_returns_400_about_the_missing_peak(self):
+        """With no tan delta peak an estimated reference is a 400 that
+        points to typing one or to a shift-factor file; a typed one is a
+        400 about the peak too. Neither mentions prominence."""
+        for case, extra in {'blank': {},
+                            'Tg_estimate': {'Tg_estimate': True}}.items():
+            with self.subTest(case=case):
+                message = self._refused(self._post(self.PEAKLESS, **extra))
+                self.assertIn('peak', message)
+                self.assertIn('file', message.lower())
+                self.assertNotIn('prominence', message)
+        message = self._refused(self._post(self.PEAKLESS, Tg=40.0))
+        self.assertIn('peak', message)
+        self.assertNotIn('prominence', message)
+
+    def test_wlf_and_hybrid_parameters_are_ignored(self):
+        """C1, C2, Ea, TC and their estimate flags leave a 'BT' answer
+        unchanged; on the edge-peak ramp TC_estimate adds no Tc warning."""
+        for name, Tg in ((self.DGEBA, self.TG_TYPED), (self.EDGE, 40.0)):
+            bare = self._ok(self._post(name, Tg=Tg))
+            loaded = self._ok(self._post(
+                name, Tg=Tg, C1=5.0, C2=10.0, Ea=50.0, TC=60.0,
+                C1_estimate=True, C2_estimate=True, Ea_estimate=True,
+                TC_estimate=True))
+            for key in ('complex-chart', 'shift-chart', 'shift-table',
+                        'mytable', 'Tg', 'warnings'):
+                with self.subTest(file=name, key=key):
+                    self.assertEqual(loaded[key], bare[key])
+
+    def test_shift_reference_file_leaves_bt_on_the_default_reference(self):
+        """A display-only shift-factor file does not stop BT: a blank Tg
+        still takes the tan delta peak, the table is drawn beside BT's
+        markers, and the records stay BT's 91 two-key rows."""
+        with patch.object(Config, 'FILES_DIRECTORY', self._tmpdir.name):
+            upload = upload_init(self.DGEBA, 'temperature')
+        peak = estimate_tg(upload['Temperature'], upload['E Storage'],
+                           upload['E Loss'])[0]
+        response = self._ok(self._post(
+            self.DGEBA, shift_reference_file=self.DGEBA_TABLE))
+        self.assertEqual(response['Tg'], peak)
+        names = [t.get('name') or '' for t in response['shift-chart']['data']]
+        self.assertEqual(len([n for n in names if 'Thoone' in n]), 1, names)
+        self.assertGreaterEqual(len(names), 2, names)
+        table = response['shift-table']
+        self.assertEqual(len(table), self.N_KEPT)
+        self.assertTrue(all(list(r) == ['Temperature', 'a_T']
+                            for r in table), table[:2])
+
+    def test_shift_file_drives_bt_without_estimating_a_reference(self):
+        """With shift_file_name the table drives the transform: a peakless
+        sweep with no Tg is a 200 echoing Tg null, and the table's records
+        are its own Temperature and a_T."""
+        response = self._ok(self._post(
+            self.PEAKLESS, shift_file_name=self.PEAKLESS_TABLE))
+        self.assertIsNone(response['Tg'])
+        with patch.object(Config, 'FILES_DIRECTORY', self._tmpdir.name):
+            table = upload_init(self.PEAKLESS_TABLE, 'shift')
+        records = response['shift-table']
+        self.assertEqual([list(r) for r in records],
+                         [['Temperature', 'a_T']] * len(table['a_T']))
+        np.testing.assert_allclose([r['a_T'] for r in records],
+                                   table['a_T'])
 
 if __name__ == '__main__':
     unittest.main()

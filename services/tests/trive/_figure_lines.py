@@ -36,6 +36,11 @@ def trace_x(trace):
     return _values(trace.get('x'))
 
 
+def trace_y(trace):
+    """A trace's y values as floats."""
+    return _values(trace.get('y'))
+
+
 def facet_axes(fig_json):
     """The x axes the figure's traces are drawn on, one per facet."""
     return {t.get('xaxis') or 'x' for t in fig_json['data']}

@@ -19,6 +19,7 @@ import inspect
 import json
 import re
 import numpy as np
+import pandas as pd
 from unittest.mock import patch
 
 # Append the directory above 'tests' to sys.path to find the 'app' module
@@ -28,12 +29,17 @@ from app.trive.prony import compute_complex, prony_basis, prony_terms_for_span
 from app.trive.quality import _FitQuality
 from app.trive.fit import smooth_prony_fit
 from app.trive.shift import wlf_shift, inverse_wlf_shift, inverse_hybrid_shift
-from app.trive.tts import MAX_ABS_LOG10_SHIFT
+from app.trive.tts import (
+    MAX_ABS_LOG10_SHIFT, tts_temperature_to_frequency_V2,
+)
 from app.trive.figures import (
     _PLOT_MAX_POINTS, _build_coef_records, _build_complex_figures,
     _build_relaxation_figures,
 )
-from app.trive import RELATIVE_ERROR_DEFAULT
+from app.trive import (
+    RELATIVE_ERROR_DEFAULT, booij_thoone_log10_shift, booij_thoone_window,
+    estimate_tg,
+)
 from app.trive.chart import update_line_chart
 from app.trive.uncertainty import (
     _SIGMA_DISPLAY_CAP, complex_modulus_sigma,
@@ -46,7 +52,8 @@ from app.config import Config
 from app.utils.util import upload_init
 
 from ._figure_lines import (
-    facet_axes, figure_json, names_number, notices, trace_x, vertical_lines,
+    facet_axes, figure_json, names_number, notices, trace_x, trace_y,
+    vertical_lines,
 )
 from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
 from ._resolution_oracle import (
@@ -380,11 +387,31 @@ class TestUpdateLineChartShiftFigure(unittest.TestCase):
             shift_model='manual', shiftData=self.shiftData)
         self.assertEqual([t.name for t in shift_fig.data], ['Experiment'])
         self.assertEqual(self._trace(shift_fig, 'Experiment').mode, 'markers')
-        # Table rows carry the measured values; no model column values.
+        # Table rows are the uploaded table's two columns, nothing more, so
+        # a downloaded table reads back as a shift-factor file.
         self.assertEqual(len(shift_records), len(self.shiftData['a_T']))
-        self.assertTrue(all(r['a_T (model)'] is None for r in shift_records))
-        self.assertEqual(shift_records[0]['a_T (measured)'],
+        self.assertTrue(all(list(r) == ['Temperature', 'a_T']
+                            for r in shift_records), shift_records[:2])
+        self.assertEqual(shift_records[0]['a_T'],
                          float(self.shiftData['a_T'][0]))
+
+    def test_table_driven_bt_and_none_draw_the_table_with_two_columns(self):
+        """With a table driving the transform, 'BT' and 'none' draw only
+        the table's markers and return its Temperature and a_T as records."""
+        for model in ('BT', 'none'):
+            with self.subTest(shift_model=model):
+                *_, shift_fig, shift_records, _, _ = self._run(
+                    shift_model=model, shiftData=self.shiftData)
+                self.assertEqual(len(shift_fig.data), 1,
+                                 [t.name for t in shift_fig.data])
+                np.testing.assert_allclose(
+                    np.sort(trace_x(figure_json(shift_fig)['data'][0])),
+                    self.shiftData['Temperature'])
+                self.assertEqual(
+                    [list(r) for r in shift_records],
+                    [['Temperature', 'a_T']] * len(self.shiftData['a_T']))
+                np.testing.assert_allclose(
+                    [r['a_T'] for r in shift_records], self.shiftData['a_T'])
 
     def test_wlf_with_shift_file_draws_markers_and_dashed_curve(self):
         *_, shift_fig, shift_records, _, _ = self._run(
@@ -889,6 +916,347 @@ class TestUpdateLineChartWlfPoleDrop(unittest.TestCase):
                            C1=self.C1, C2=self.C2, shiftData=table)
         self.assertLess(self._experiment_count(result[0]), len(T))
         self._assert_unmarked(result)
+
+
+class TestUpdateLineChartBooijThoone(unittest.TestCase):
+    """
+    A temperature-domain 'BT' transform shifts the sweep by its own
+    Booij-Thoone a_T, referred to Tg, fits the rows booij_thoone_window
+    keeps, reports any rows it drops, and draws a_T as markers at the
+    sweep's kept temperatures.
+    """
+
+    DGEBA = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
+    VEROCYAN = 'VeroCyan-1Hz_temp.tsv'
+    TABLE = 'dgeba-ipd-wide-bar-170C_shiftfactors.tsv'
+    # DGEBA-IPDA at its tan delta peak keeps rows 0-90 of 95; the hottest
+    # kept row sits at 195.98 C.
+    N_ROWS = 95
+    N_KEPT = 91
+    HOT_EDGE = 195.98
+    # A typed reference between the table's 155 and 160 C rows, where its
+    # a_T is about 10**4.1.
+    TG_TYPED = 155.74
+    # fig1, fig11, fig2, fig3, fig4, fig41 and the shift figure.
+    LINED = (0, 1, 2, 3, 4, 5, 7)
+    _cache = {}
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+            cls.dgeba = upload_init(cls.DGEBA, 'temperature')
+            cls.verocyan = upload_init(cls.VEROCYAN, 'temperature')
+            cls.table = upload_init(cls.TABLE, 'shift')
+        cls.tg_peak = cls._peak(cls.dgeba)
+
+    @staticmethod
+    def _peak(data):
+        return estimate_tg(data['Temperature'], data['E Storage'],
+                           data['E Loss'])[0]
+
+    @staticmethod
+    def _bt(data, Tg, **kw):
+        return update_line_chart(
+            data, number_of_prony=8, smoothness=0.1, fit_settings=True,
+            domain='temperature', shift_model='BT', Tg=Tg, **kw)
+
+    @classmethod
+    def _main(cls):
+        if 'main' not in cls._cache:
+            cls._cache['main'] = cls._bt(cls.dgeba, cls.tg_peak)
+        return cls._cache['main']
+
+    @classmethod
+    def _verocyan(cls):
+        if 'verocyan' not in cls._cache:
+            cls._cache['verocyan'] = cls._bt(cls.verocyan,
+                                             cls._peak(cls.verocyan))
+        return cls._cache['verocyan']
+
+    @classmethod
+    def _typed(cls):
+        if 'typed' not in cls._cache:
+            cls._cache['typed'] = cls._bt(cls.dgeba, cls.TG_TYPED)
+        return cls._cache['typed']
+
+    @staticmethod
+    def _expected(data, Tg):
+        """The distinct temperatures booij_thoone_window keeps, ascending,
+        and booij_thoone_log10_shift's a_T at each."""
+        T = np.asarray(data['Temperature'], dtype=float)
+        keep = booij_thoone_window(T, data['E Storage'], data['E Loss'], Tg)
+        log_a_T = booij_thoone_log10_shift(T, data['E Storage'],
+                                           data['E Loss'], Tg)
+        T_kept, first = np.unique(T[keep], return_index=True)
+        return T_kept, 10.0 ** log_a_T[keep][first]
+
+    def _experiment_count(self, fig):
+        """Points on the first facet's Experiment trace."""
+        j = figure_json(fig)
+        traces = [t for t in j['data'] if t.get('name') == 'Experiment'
+                  and (t.get('xaxis') or 'x') == 'x']
+        self.assertEqual(len(traces), 1, [t.get('name') for t in j['data']])
+        return len(trace_x(traces[0]))
+
+    def _bt_trace(self, fig):
+        """The shift figure's one Booij-Thoone trace."""
+        j = figure_json(fig)
+        traces = [t for t in j['data'] if 'Thoone' in (t.get('name') or '')]
+        self.assertEqual(len(traces), 1,
+                         [t.get('name') for t in j['data']])
+        return traces[0]
+
+    def _assert_lines(self, fig, expected, **tol):
+        """One line per expected position on every facet, and no other."""
+        j = figure_json(fig)
+        self.assertGreater(len(j['data']), 0)
+        lines = vertical_lines(j)
+        for axis in sorted(facet_axes(j)):
+            with self.subTest(axis=axis):
+                got = sorted(x for a, x in lines if a == axis)
+                self.assertEqual(len(got), len(expected), lines)
+                np.testing.assert_allclose(got, sorted(expected), **tol)
+
+    def _edge_a_T(self):
+        T_kept, a_T = self._expected(self.dgeba, self.tg_peak)
+        self.assertAlmostEqual(T_kept[-1], self.HOT_EDGE, places=6)
+        return a_T[-1]
+
+    def test_bt_fits_the_rows_its_window_keeps(self):
+        """The master curve holds the 91 kept rows and the fit runs."""
+        result = self._main()
+        self.assertEqual(len(result), 11)
+        self.assertEqual(self._experiment_count(result[0]), self.N_KEPT)
+        self.assertGreater(len(result[6]), 0)
+
+    def test_bt_without_a_reference_raises(self):
+        """'BT' with Tg None is a ValueError, not the no-fit preview."""
+        with self.assertRaises(ValueError):
+            self._bt(self.dgeba, None)
+
+    def test_drop_warning_names_rows_side_and_floor(self):
+        """One warning names 4 of 95 rows, above 195.98 C, and the 0.005
+        tan delta floor, with no WLF wording."""
+        warnings = self._main()[10]
+        self.assertEqual(len(warnings), 1, warnings)
+        text = warnings[0]
+        for value in (self.N_ROWS - self.N_KEPT, self.N_ROWS,
+                      self.HOT_EDGE):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertIn('0.005', text)
+        self.assertIn('above', text)
+        self.assertIn('tan', text)
+        self.assertNotIn('WLF', text)
+        self.assertNotIn('pole', text)
+
+    def test_temperature_and_shift_figures_mark_the_last_kept_temperature(
+            self):
+        """fig4, fig41 and the shift figure carry one line at 195.98 C on
+        every facet."""
+        result = self._main()
+        for index in (4, 5, 7):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], [self.HOT_EDGE],
+                                   rtol=0, atol=1e-6)
+
+    def test_frequency_figures_mark_the_kept_rows_master_frequency(self):
+        """fig1/fig11 carry the line at the last kept row's a_T (source
+        omega 1 with no Frequency column); fig2/fig3 at its reciprocal."""
+        result = self._main()
+        omega = self._edge_a_T()
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], [omega], rtol=1e-6)
+        for index in (2, 3):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], [1.0 / omega], rtol=1e-6)
+
+    def test_line_frequency_scales_with_a_constant_source_frequency(self):
+        """With a constant Frequency column the line sits at that frequency
+        times the kept row's a_T."""
+        source = 2.0 * np.pi
+        data = {**self.dgeba,
+                'Frequency': np.full(len(self.dgeba['Temperature']), source)}
+        result = self._bt(data, self.tg_peak)
+        omega = source * self._edge_a_T()
+        self._assert_lines(result[0], [omega], rtol=1e-6)
+        self._assert_lines(result[2], [1.0 / omega], rtol=1e-6)
+
+    def test_every_lined_figure_is_stamped_with_the_drop(self):
+        """Each lined figure carries a caption naming the 4 rows dropped and
+        the 195.98 C edge."""
+        result = self._main()
+        for index in self.LINED:
+            with self.subTest(figure=index):
+                texts = notices(figure_json(result[index]))
+                self.assertTrue(any(
+                    names_number(t, self.N_ROWS - self.N_KEPT)
+                    and names_number(t, self.HOT_EDGE) for t in texts),
+                    texts)
+
+    def test_rows_dropped_on_both_sides_mark_each_kept_edge(self):
+        """A sweep whose loss falls below the floor at both ends drops 12 of
+        51 rows; the warning and lines name the kept edges, 8 and 84 C."""
+        T = np.arange(0.0, 101.0, 2.0)
+        tan_delta = 0.2 + 0.3 * np.exp(-((T - 50.0) / 12.0) ** 2)
+        tan_delta = np.where((T <= 6.0) | (T >= 86.0), 0.002, tan_delta)
+        delta = np.arctan(tan_delta)
+        modulus = 10.0 ** (9.0 - 0.01 * T)
+        data = {'Temperature': T,
+                'E Storage': modulus * np.cos(delta),
+                'E Loss': modulus * np.sin(delta)}
+        Tg = self._peak(data)
+        T_kept, a_T = self._expected(data, Tg)
+        self.assertEqual((T_kept[0], T_kept[-1], len(T_kept)), (8.0, 84.0, 39))
+        result = self._bt(data, Tg)
+        self.assertEqual(self._experiment_count(result[0]), 39)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        for value in (12, 51, 8.0, 84.0):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertIn('above', text)
+        for index in (4, 5, 7):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], [8.0, 84.0],
+                                   rtol=0, atol=1e-6)
+        omegas = [a_T[0], a_T[-1]]
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], omegas, rtol=1e-6)
+        for index in (2, 3):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index],
+                                   [1.0 / w for w in omegas], rtol=1e-6)
+
+    def test_sweep_inside_the_window_is_unmarked(self):
+        """VeroCyan keeps all 122 rows: no warning, line or drop caption."""
+        result = self._verocyan()
+        self.assertEqual(self._experiment_count(result[0]), 122)
+        self.assertEqual(result[10], [])
+        for index in self.LINED:
+            with self.subTest(figure=index):
+                self.assertEqual(
+                    vertical_lines(figure_json(result[index])), [])
+        for index in (2, 3, 4, 5, 7):
+            with self.subTest(figure=index):
+                self.assertEqual(notices(figure_json(result[index])), [])
+
+    def test_shift_figure_draws_bt_markers_at_the_kept_temperatures(self):
+        """One log-y marker trace named for Booij-Thoone, at the 91 kept
+        temperatures with booij_thoone_log10_shift's a_T; nothing at the
+        dropped rows."""
+        shift_fig = self._main()[7]
+        T_kept, a_T = self._expected(self.dgeba, self.tg_peak)
+        trace = self._bt_trace(shift_fig)
+        self.assertEqual(trace.get('mode'), 'markers')
+        x, y = trace_x(trace), trace_y(trace)
+        order = np.argsort(x)
+        np.testing.assert_allclose(x[order], T_kept, rtol=0, atol=1e-9)
+        np.testing.assert_allclose(y[order], a_T, rtol=1e-6)
+        j = figure_json(shift_fig)
+        self.assertEqual(j['layout']['yaxis'].get('type'), 'log')
+        for t in j['data']:
+            self.assertTrue(np.all(trace_x(t) <= self.HOT_EDGE + 1e-6),
+                            t.get('name'))
+
+    def test_shift_table_has_temperature_and_a_T_per_kept_temperature(self):
+        """91 records, keys exactly Temperature then a_T, ascending, not
+        thinned, holding the markers' values."""
+        records = self._main()[8]
+        T_kept, a_T = self._expected(self.dgeba, self.tg_peak)
+        self.assertEqual(len(records), self.N_KEPT)
+        self.assertTrue(all(list(r) == ['Temperature', 'a_T']
+                            for r in records), records[:2])
+        np.testing.assert_allclose([r['Temperature'] for r in records],
+                                   T_kept, rtol=0, atol=1e-9)
+        np.testing.assert_allclose([r['a_T'] for r in records], a_T,
+                                   rtol=1e-6)
+        json.dumps(records)
+
+    def test_shift_table_has_one_row_per_distinct_temperature(self):
+        """VeroCyan repeats one of its 122 temperatures: 121 records,
+        strictly ascending."""
+        result = self._verocyan()
+        records = result[8]
+        T_unique = np.unique(self.verocyan['Temperature'])
+        self.assertEqual(len(T_unique), 121)
+        self.assertEqual(len(records), len(T_unique))
+        np.testing.assert_allclose([r['Temperature'] for r in records],
+                                   T_unique, rtol=0, atol=1e-9)
+
+    def test_shift_table_reapplied_as_a_shift_file_reproduces_the_master_curve(
+            self):
+        """The table applied to the kept rows as a shift file gives the
+        frequencies BT's own transform gives them."""
+        records = self._main()[8]
+        self.assertEqual(len(records), self.N_KEPT)
+        table = {'Temperature': [r['Temperature'] for r in records],
+                 'a_T': [r['a_T'] for r in records]}
+        df = pd.DataFrame({'Temperature': self.dgeba['Temperature'],
+                           "E'": self.dgeba['E Storage'],
+                           "E''": self.dgeba['E Loss']})
+        bt = tts_temperature_to_frequency_V2(df, 'BT', Tg=self.tg_peak)
+        kept = df[df['Temperature'] <= self.HOT_EDGE + 1e-6]
+        manual = tts_temperature_to_frequency_V2(kept, 'manual',
+                                                 shiftData=table)
+        np.testing.assert_allclose(np.sort(manual['Frequency'].to_numpy()),
+                                   np.sort(bt['Frequency'].to_numpy()),
+                                   rtol=1e-6)
+
+    def test_reference_table_rescales_bt_to_the_tables_reference(self):
+        """With a measured table for comparison, BT's markers are multiplied
+        by the table's a_T at Tg, interpolated in log10 a_T, and the table
+        is drawn too; transform, records and captions are unchanged."""
+        bare = self._typed()
+        with_ref = self._bt(self.dgeba, self.TG_TYPED,
+                            shift_reference=self.table)
+        T_tab = np.asarray(self.table['Temperature'], dtype=float)
+        a_tab = np.asarray(self.table['a_T'], dtype=float)
+        factor = 10.0 ** np.interp(self.TG_TYPED, T_tab, np.log10(a_tab))
+        y_bare = trace_y(self._bt_trace(bare[7]))
+        y_ref = trace_y(self._bt_trace(with_ref[7]))
+        np.testing.assert_allclose(y_ref, factor * y_bare, rtol=1e-9)
+        j = figure_json(with_ref[7])
+        self.assertTrue(any(
+            len(trace_x(t)) == len(T_tab)
+            and np.allclose(np.sort(trace_x(t)), T_tab)
+            for t in j['data'] if 'Thoone' not in (t.get('name') or '')),
+            [t.get('name') for t in j['data']])
+        self.assertEqual(with_ref[8], bare[8])
+        self.assertEqual(figure_json(with_ref[0])['data'],
+                         figure_json(bare[0])['data'])
+        self.assertEqual(notices(j), notices(figure_json(bare[7])))
+
+    def test_reference_table_short_of_tg_draws_bt_unscaled_with_a_notice(
+            self):
+        """A table that stops below Tg cannot align the two: BT is drawn
+        unscaled and the shift figure gains one caption about the
+        reference."""
+        bare = self._typed()
+        below = np.asarray(self.table['Temperature']) < 150.0
+        short = {k: np.asarray(v)[below] for k, v in self.table.items()}
+        result = self._bt(self.dgeba, self.TG_TYPED, shift_reference=short)
+        np.testing.assert_allclose(
+            trace_y(self._bt_trace(result[7])),
+            trace_y(self._bt_trace(bare[7])), rtol=1e-12)
+        before = notices(figure_json(bare[7]))
+        after = notices(figure_json(result[7]))
+        self.assertEqual(len(after), len(before) + 1, after)
+        extra = [t for t in after if t not in before]
+        self.assertEqual(len(extra), 1, after)
+        self.assertIn('reference', extra[0].lower())
+
+    def test_bt_shift_figure_ignores_a_T_ref_and_chi2(self):
+        """The echoed a_T_ref and chi2_reduced belong to the WLF/hybrid
+        fits: BT's markers are not offset and no misfit caption appears."""
+        main = self._main()
+        result = self._bt(self.dgeba, self.tg_peak, a_T_ref=100.0,
+                          shift_chi2_reduced=0.5)
+        np.testing.assert_allclose(
+            trace_y(self._bt_trace(result[7])),
+            trace_y(self._bt_trace(main[7])), rtol=1e-12)
+        self.assertEqual(notices(figure_json(result[7])),
+                         notices(figure_json(main[7])))
 
 
 class TestUpdateLineChartTermLabels(unittest.TestCase):
