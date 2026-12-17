@@ -468,14 +468,14 @@
         <div
           class="u_pointer"
           style="display: flex; align-items: center; width: 100%; margin-top: 1rem"
-          @click="cShiftModelOpen = !cShiftModelOpen"
+          @click="cShiftSourceOpen = !cShiftSourceOpen"
         >
           <label class="md-body-2 u_pointer">Shift Factors</label>
           <md-icon style="margin-left: auto; margin-right: 0">{{
-            cShiftModelOpen ? 'expand_less' : 'expand_more'
+            cShiftSourceOpen ? 'expand_less' : 'expand_more'
           }}</md-icon>
         </div>
-        <template v-if="cShiftModelOpen">
+        <template v-if="cShiftSourceOpen">
           <div class="u--margin-neg">
             <md-radio
               v-if="cShiftSources.includes('BT')"
@@ -494,32 +494,30 @@
           <div v-if="isBT" class="u--layout-flex u--layout-flex-justify-sb">
             <md-field class="dynamfit-field--half">
               <md-input
-                v-model="ttspTgValue"
+                v-model="referenceTemperature"
                 :placeholder="referencePlaceholder"
-                :disabled="!ttsp || tgEstimated"
+                :disabled="referenceEstimated"
               ></md-input>
             </md-field>
             <md-checkbox
-              v-model="tgEstimated"
+              v-model="referenceEstimated"
               class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
             >
               Use Estimated
             </md-checkbox>
           </div>
 
-          <!-- Manual file info -->
-          <div v-if="isManual" class="md-alert md-alert--info utility-margin-top">
-            <md-icon class="md-alert-icon u--color-primary u_margin-right-small">info</md-icon>
-            <span class="md-alert-content" v-if="mFile">
-              <strong>Filename:</strong> {{ reduceDescription(mFile, 15, true) }}
-            </span>
-            <span class="md-alert-content" v-else>
-              <strong>Filename:</strong> No file uploaded yet.
-            </span>
-          </div>
-
-          <!-- Shift file upload -->
-          <template v-if="isManual">
+          <!-- Shift-factor file: its name, then the upload box -->
+          <template v-if="isShiftFile">
+            <div class="md-alert md-alert--info utility-margin-top">
+              <md-icon class="md-alert-icon u--color-primary u_margin-right-small">info</md-icon>
+              <span class="md-alert-content" v-if="mFile">
+                <strong>Filename:</strong> {{ reduceDescription(mFile, 15, true) }}
+              </span>
+              <span class="md-alert-content" v-else>
+                <strong>Filename:</strong> No file uploaded yet.
+              </span>
+            </div>
             <div class="dynamfit-shift-upload">
               <p class="dynamfit-shift-upload__label">
                 Upload a shift-factor file (2 columns: Temperature in °C, a_T)
@@ -564,9 +562,6 @@
         </template>
       </template>
     </div>
-
-    <!-- Fitted shift coefficients (a_T_ref, misfit, ...) are shown in the
-         visualizer's Shift Coeff tab, not here. -->
 
     <!-- Shift file name display -->
     <div v-if="mFile" class="md-alert md-alert--info utility-margin-top">
@@ -655,8 +650,8 @@ const totalPages = ref(0);
 const dataType = ref<string | undefined>(undefined);
 const ttsp = ref(false);
 const transformMethod = ref<ShiftSource | ''>('');
-const ttspTgValue = ref<string | number | null>(null);
-const tgEstimated = ref(false);
+const referenceTemperature = ref<string | number | null>(null);
+const referenceEstimated = ref(false);
 // Open on arrival: the source buttons are the first thing the user needs, and
 // nothing collapses them again except an explicit click on the header caret.
 const cDataSourceOpen = ref(true);
@@ -689,7 +684,7 @@ const relativeErrorPercent = computed<Blankable>({
 const sentRequest = ref(false);
 const updateBtn = ref(false);
 const cTtspApplied = ref(false);
-const cShiftModelOpen = ref(true);
+const cShiftSourceOpen = ref(true);
 const selectedPolymerFile = ref('');
 
 const allPolymerFiles = [
@@ -758,7 +753,7 @@ const allPolymerFiles = [
 const popularPolymerFiles = computed(() =>
   allPolymerFiles.filter((f) => f.domain === selectedProperty.value)
 );
-const skipCoeffWatcher = ref(false);
+const skipTtspWatchers = ref(false);
 // Held for the whole of resetAll() and released only after Vue has flushed the
 // watcher queue. Every watcher that can start a fit checks it, so tearing the
 // session down never fires a request against the file we just deleted.
@@ -819,7 +814,7 @@ const isFrequencyDomain = computed(() => selectedProperty.value === 'frequency')
 const cShiftSources = computed(() => shiftSourcesFor(selectedProperty.value as ShiftDomain));
 
 const referencePlaceholder = computed(() =>
-  tgEstimated.value
+  referenceEstimated.value
     ? 'Reference temperature (°C, tan δ peak)'
     : 'Reference temperature (°C; blank = tan δ peak)'
 );
@@ -853,7 +848,7 @@ const isBT = computed(() => {
   return ttsp.value && transformMethod.value === 'BT';
 });
 
-const isManual = computed(() => {
+const isShiftFile = computed(() => {
   return ttsp.value && transformMethod.value === 'manual';
 });
 
@@ -883,16 +878,16 @@ const resetAll = async (): Promise<void> => {
   store.commit('explorer/setDynamfitManualFile', '');
   store.commit('explorer/resetDynamfitShiftCoefficients');
   cTtspApplied.value = false;
-  cShiftModelOpen.value = true;
+  cShiftSourceOpen.value = true;
   cFormatOpen.value = false;
   selectedPolymerFile.value = '';
   useSample.value = false;
   updateBtn.value = false;
   sentRequest.value = false;
   showToolTip.value = false;
-  skipCoeffWatcher.value = false;
-  ttspTgValue.value = null;
-  tgEstimated.value = false;
+  skipTtspWatchers.value = false;
+  referenceTemperature.value = null;
+  referenceEstimated.value = false;
   store.commit('explorer/setDynamfitSourceType', '');
   // Start state: the four source buttons, per the panel's default.
   cDataSourceOpen.value = true;
@@ -921,23 +916,23 @@ const applyDefaultPronyTerms = (fileText: string): void => {
   dynamfit.value.range = pronyTermsForLoadedFile(fileText, selectedProperty.value);
 };
 
-// Clear everything inside the ω-T segment — model, coefficients, estimate
-// flags, shift file, stored fit results — without touching the checkbox
-// itself. skipCoeffWatcher marks the writes as programmatic, keeping the
+// Clear everything inside the ω-T segment — source, reference temperature,
+// estimate flag, shift file, stored fit results — without touching the checkbox
+// itself. skipTtspWatchers marks the writes as programmatic, keeping the
 // transformMethod watcher's cascade (and the Update link) from firing over
 // a reset.
 const resetTtspSegment = (): void => {
-  skipCoeffWatcher.value = true;
+  skipTtspWatchers.value = true;
   transformMethod.value = '';
-  ttspTgValue.value = null;
-  tgEstimated.value = false;
+  referenceTemperature.value = null;
+  referenceEstimated.value = false;
   cTtspApplied.value = false;
-  cShiftModelOpen.value = true;
+  cShiftSourceOpen.value = true;
   store.commit('explorer/setDynamfitManualFile', '');
   store.commit('explorer/resetDynamfitShiftCoefficients');
   // Release only after the watcher queue for this batch has flushed.
   nextTick(() => {
-    skipCoeffWatcher.value = false;
+    skipTtspWatchers.value = false;
   });
 };
 
@@ -947,7 +942,7 @@ const resetTtspSegment = (): void => {
 // the same synchronous block as the load so the reset and the file write land
 // in one watcher flush.
 const resetTtspForNewData = (): void => {
-  skipCoeffWatcher.value = true;
+  skipTtspWatchers.value = true;
   ttsp.value = false;
   resetTtspSegment();
 };
@@ -1077,7 +1072,7 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
     error_scale: orDefault(errorScale.value, ERROR_SCALE_DEFAULT),
     // Say "no transform" out loud rather than leaving the key off. The
     // shift-factor source below overwrites this when ω-T is checked; unchecked, it keeps
-    // the server from inferring a shift model and returning a temperature
+    // the server from inferring a transform and returning a temperature
     // curve the user never asked for.
     transform_method: 'none',
   };
@@ -1090,8 +1085,8 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
       buildShiftTransformFields({
         domain: selectedProperty.value as ShiftDomain,
         source: transformMethod.value,
-        reference: ttspTgValue.value,
-        referenceEstimated: tgEstimated.value,
+        reference: referenceTemperature.value,
+        referenceEstimated: referenceEstimated.value,
         shiftFile: mFile.value,
       })
     );
@@ -1108,7 +1103,7 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
   if (selectedProperty.value === 'temperature') cTtspApplied.value = transformSent;
   if (transformSent) {
     if (fromUpdate) store.commit('explorer/triggerDynamfitTransformTab');
-    cShiftModelOpen.value = false;
+    cShiftSourceOpen.value = false;
     nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
   }
 };
@@ -1290,7 +1285,7 @@ watch(transformMethod, (newValue) => {
     'explorer/setDynamfitTransformMethod',
     (newValue || 'none') as 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT'
   );
-  if (!skipCoeffWatcher.value) {
+  if (!skipTtspWatchers.value) {
     store.commit('explorer/resetDynamfitShiftCoefficients');
   }
   if (newValue) updateBtn.value = true;
@@ -1321,7 +1316,7 @@ watch(selectedProperty, (v) => {
   if (v !== 'select') {
     cDataSourceOpen.value = true;
     cTtspApplied.value = false;
-    cShiftModelOpen.value = true;
+    cShiftSourceOpen.value = true;
     // Keep the chosen source where the new domain offers it; Booij–Thoone
     // needs a temperature sweep, so a master curve falls back to the file.
     if (ttsp.value && transformMethod.value) {
@@ -1352,13 +1347,13 @@ watch(
 
 // Checking ω-T selects the domain's default source and arms Update; nothing is sent until the
 // button is hit. UNCHECKING acts immediately: it abandons the transform
-// outright — segment reset (otherwise the hidden model would silently revive
+// outright — segment reset (otherwise the hidden source would silently revive
 // on the next check) and a repaint without the transform, emptying the
 // figures that only the transform filled. Update applies config; withdrawing
 // it should not need a second click. Programmatic writes (data-load reset,
 // session reset) come flagged and stay silent.
 watch(ttsp, (checked) => {
-  if (resetting.value || skipCoeffWatcher.value) return;
+  if (resetting.value || skipTtspWatchers.value) return;
   if (!checked) {
     resetTtspSegment();
     if (dynamfit.value?.fileUpload) updateChart();
@@ -1368,14 +1363,14 @@ watch(ttsp, (checked) => {
   updateBtn.value = true;
 });
 
-watch(tgEstimated, (cv, ov) => {
-  if (cv) ttspTgValue.value = null;
-  if (!skipCoeffWatcher.value && cv !== ov) updateBtn.value = true;
+watch(referenceEstimated, (cv, ov) => {
+  if (cv) referenceTemperature.value = null;
+  if (!skipTtspWatchers.value && cv !== ov) updateBtn.value = true;
 });
 
-watch(ttspTgValue, (v) => {
-  if (v !== null && v !== '') tgEstimated.value = false;
-  if (resetting.value || skipCoeffWatcher.value) return;
+watch(referenceTemperature, (v) => {
+  if (v !== null && v !== '') referenceEstimated.value = false;
+  if (resetting.value || skipTtspWatchers.value) return;
   if (!ttsp.value) return;
   updateBtn.value = true;
 });
