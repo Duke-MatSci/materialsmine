@@ -28,6 +28,15 @@ MAX_ABS_LOG10_SHIFT = 15.0
 # not inspected and are taken as rad/s.
 VIS_REF_FREQUENCY = 1.0
 
+# Booij-Thoone reads a_T off a temperature sweep's own moduli, so a master
+# curve has nothing to derive it from; the route and the inverse V2 refuse
+# with this text.
+BT_FREQUENCY_DOMAIN_MESSAGE = (
+    "The Booij–Thoone shift model needs the temperature sweep itself; a "
+    "frequency-domain master curve has no temperatures to derive it from. "
+    "Upload a shift-factor file and choose 'manual' instead."
+)
+
 
 def wlf_window(T, T_ref, C1, C2):
     """
@@ -143,14 +152,14 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     elif shift_model == 'BT':
         if Tg is None:
             raise ValueError(
-                "The Booij-Thoone shift model needs a reference temperature "
+                "The Booij–Thoone shift model needs a reference temperature "
                 "(Tg)."
             )
         if 'Frequency' in df.columns:
             freq = df['Frequency'].to_numpy(dtype=float)
             if not np.allclose(freq, freq[0], rtol=1e-6, atol=0.0):
                 raise ValueError(
-                    "The Booij-Thoone shift model needs one measurement "
+                    "The Booij–Thoone shift model needs one measurement "
                     "frequency, but the Frequency column varies between rows."
                 )
         E_stor = df["E'"].to_numpy()
@@ -160,7 +169,7 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         if not np.any(in_window):
             raise ValueError(
                 f"The loss at the reference temperature {Tg:g} is too low to "
-                "refer to (tan delta below the Booij-Thoone floor); pick a "
+                "refer to (tan δ below the Booij–Thoone floor); pick a "
                 "reference nearer the loss peak."
             )
         with np.errstate(over='ignore'):
@@ -185,7 +194,7 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         keep = np.isfinite(a_T) & (a_T > 0)
         if not np.any(keep):
             raise ValueError(
-                "No data rows have a usable Booij-Thoone shift factor.")
+                "No data rows have a usable Booij–Thoone shift factor.")
     else:
         # Drop rows outside the valid shift window (see MAX_ABS_LOG10_SHIFT).
         with np.errstate(divide='ignore', invalid='ignore'):
@@ -414,7 +423,8 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
     Parameters:
         freq_sweep_data (pd.DataFrame): Master curve with columns
             ['Frequency', "E'", "E''"].
-        shift_model (str): 'WLF', 'hybrid', or 'manual'.
+        shift_model (str): 'WLF', 'hybrid', or 'manual'; 'BT' without
+            shiftData raises (BT_FREQUENCY_DOMAIN_MESSAGE).
         Tg (float): WLF reference temperature (used when shift_model == 'WLF').
         TC (float): WLF/Arrhenius crossover temperature (used when
             shift_model == 'hybrid').
@@ -431,8 +441,8 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
         ['Frequency', 'Temperature', "E'", "E''"], sorted by Temperature.
 
     Raises:
-        ValueError: If the shift table cannot be inverted, WLF or hybrid
-            parameters are incomplete, or the inverse WLF/hybrid hits a
+        ValueError: If the shift table cannot be inverted, shift_model is
+            'BT' without a table, WLF or hybrid parameters are incomplete, or the inverse WLF/hybrid hits a
             singularity or the hybrid's WLF horizon.
     """
     if shiftData:
@@ -450,6 +460,8 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
             "Manual shift model selected but no shift-factor file was provided. "
             "Upload a shift-factor file or pick 'WLF'."
         )
+    if shift_model == 'BT':
+        raise ValueError(BT_FREQUENCY_DOMAIN_MESSAGE)
     if shift_model == 'hybrid':
         missing = [name for name, val in
                    (('Tc', TC), ('C1', C1), ('C2', C2), ('Ea', Ea))

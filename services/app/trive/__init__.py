@@ -101,6 +101,7 @@ from .shift import (  # noqa: E402
     wlf_shift,
 )
 from .tts import (  # noqa: E402
+    BT_FREQUENCY_DOMAIN_MESSAGE,
     MAX_ABS_LOG10_SHIFT,
     VIS_REF_FREQUENCY,
     tts_frequency_to_temperature,
@@ -110,6 +111,7 @@ from .tts import (  # noqa: E402
 )
 
 __all__ = [
+    'BT_FREQUENCY_DOMAIN_MESSAGE',
     'BT_MIN_TAN_DELTA',
     'EXPECTED_DOMAIN_COLUMNS',
     'MAX_ABS_LOG10_SHIFT',

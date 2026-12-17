@@ -736,7 +736,7 @@ _SHIFT_TABLE_MAX_ROWS = 50
 
 
 def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
-                        data_T_range, chi2_reduced) -> tuple:
+                        data_T_range, chi2_reduced, bt_points=None) -> tuple:
     """
     Build the shift-factor figure (a_T vs Temperature, log-y) and its table.
 
@@ -769,13 +769,17 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
             figure, or None for no stamp. Passed through from the client
             because only the fit (in /fit-shift/) knows how many parameters
             were free; recomputing here would use a different dof convention.
+        bt_points (tuple): (temperatures, a_T) of a Booij-Thoone transform,
+            one per distinct kept temperature, ascending; see
+            _build_bt_shift_figure, which then draws the figure instead.
 
     Returns:
         tuple: (fig, records) — the figure (empty go.Figure() when neither
         markers nor curve are drawable, matching the other conditional
-        figures) and the table rows behind it: at the measured temperatures
-        ({'Temperature', 'a_T (measured)', 'a_T (model)'}) when a shift file
-        is present, else the masked model grid thinned to
+        figures) and the table rows behind it: the shift file's own
+        {'Temperature', 'a_T'} when it is present and no curve is drawn, at
+        the measured temperatures ({'Temperature', 'a_T (measured)',
+        'a_T (model)'}) when both are, else the masked model grid thinned to
         _SHIFT_TABLE_MAX_ROWS rows of {'Temperature', 'a_T (model)'}. All
         values are Python floats (the route serializes with stdlib json,
         which rejects numpy scalars); 'a_T (model)' is None where the model
@@ -791,6 +795,8 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
         if 'Temperature' in shift_df.columns:
             T_meas = shift_df['Temperature'].to_numpy(dtype=float)
             a_meas = shift_df['a_T'].to_numpy(dtype=float)
+    if bt_points is not None:
+        return _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg)
 
     curve_ready = (
         (shift_model == 'WLF'
@@ -873,9 +879,11 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
     if chi2_reduced is not None:
         _stamp_notice((fig,), f"misfit (χ²/ν) = {chi2_reduced:.3g} | lower is better")
 
-    if T_meas is not None:
-        model_at_meas = eval_log10(T_meas) if curve_ready \
-            else np.full_like(T_meas, np.nan)
+    if T_meas is not None and not curve_ready:
+        records = [{'Temperature': float(t), 'a_T': float(a)}
+                   for t, a in zip(T_meas, a_meas)]
+    elif T_meas is not None:
+        model_at_meas = eval_log10(T_meas)
         records = [
             {'Temperature': float(t), 'a_T (measured)': float(m),
              'a_T (model)': None if np.isnan(v) else float(10.0 ** v)}
@@ -888,4 +896,74 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
             {'Temperature': float(t), 'a_T (model)': float(10.0 ** v)}
             for t, v in zip(grid[keep][::step], grid_log10[keep][::step])
         ]
+    return fig, records
+
+
+_BT_LABEL = 'Booij–Thoone a_T'
+
+
+def _reference_scale(T_meas, a_meas, T_ref):
+    """
+    The measured table's a_T at T_ref, interpolated in log10 a_T, or None
+    when the table does not reach T_ref (inclusive) with a usable row.
+    Rows with a non-positive or non-finite a_T are ignored and repeated
+    temperatures are averaged in log10 a_T.
+    """
+    usable = np.isfinite(T_meas) & np.isfinite(a_meas) & (a_meas > 0)
+    if T_ref is None or not np.any(usable):
+        return None
+    T_u, inverse = np.unique(T_meas[usable], return_inverse=True)
+    log_a = (np.bincount(inverse, weights=np.log10(a_meas[usable]))
+             / np.bincount(inverse))
+    if not T_u[0] <= T_ref <= T_u[-1]:
+        return None
+    return float(10.0 ** np.interp(T_ref, T_u, log_a))
+
+
+def _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg):
+    """
+    The shift figure and table of a Booij-Thoone transform.
+
+    BT's a_T is drawn as markers at the sweep's kept temperatures, with no
+    curve between them, and the table is those points as {'Temperature',
+    'a_T'}, so it reads back as a shift-factor file. A measured table
+    (T_meas, a_meas), shown for comparison only, is drawn as its own
+    markers, and BT's markers are multiplied for display by the table's
+    a_T at Tg so both share one reference; when the table does not reach
+    Tg, BT is drawn unscaled with a notice. The echoed a_T_ref and
+    chi2_reduced belong to the WLF/hybrid fits and are not used.
+    """
+    T_bt = np.asarray(bt_points[0], dtype=float)
+    a_bt = np.asarray(bt_points[1], dtype=float)
+    records = [{'Temperature': float(t), 'a_T': float(a)}
+               for t, a in zip(T_bt, a_bt)]
+    frames, scale, unaligned = [], 1.0, False
+    if T_meas is not None:
+        frames.append(pd.DataFrame({
+            'Temperature': T_meas, 'a_T': a_meas, 'Type': 'Experiment',
+        }))
+        found = _reference_scale(T_meas, a_meas, Tg)
+        if found is None:
+            unaligned = True
+        else:
+            scale = found
+    frames.append(pd.DataFrame({
+        'Temperature': T_bt, 'a_T': scale * a_bt, 'Type': _BT_LABEL,
+    }))
+    fig = px.line(
+        pd.concat(frames, ignore_index=True),
+        x='Temperature', y='a_T', log_y=True, color='Type',
+        labels={'Temperature': 'Temperature (C)',
+                'a_T': 'Shift Factor, a<sub>T</sub>'},
+    )
+    fig.update_traces(mode='markers')
+    fig.update_layout(
+        autosize=False, margin=dict(l=80, r=60, t=60, b=80),
+        legend_title='Type',
+    )
+    fig.update_yaxes(exponentformat='power')
+    if unaligned:
+        _stamp_notice((fig,), (
+            f"the shift-factor file does not reach the reference temperature "
+            f"{Tg:g} °C, so it and Booij–Thoone are not aligned"))
     return fig, records

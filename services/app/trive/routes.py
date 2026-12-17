@@ -9,7 +9,7 @@ from flask import request, Blueprint, jsonify,  Response
 from app.trive import (
     update_line_chart, estimate_tg, estimate_tc,
     UNIVERSAL_EA, UNIVERSAL_WLF_C1, UNIVERSAL_WLF_C2,
-    SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT,
+    SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT, BT_FREQUENCY_DOMAIN_MESSAGE,
     fit_wlf_coefficients, fit_hybrid_coefficients, search_hybrid_tc,
 )
 from app.utils.util import token_required, upload_init, request_logger, log_errors
@@ -104,7 +104,12 @@ def extract_data_from_file(request_id):
         # figures synthesized from universal-WLF constants.
         shift_model = data.get('transform_method') or 'none'
         # Read incoming shift factor model metrics
-        Tg = as_float_or_none(data.get('Tg'), 'Tg')
+        Tg = data.get('Tg')
+        # An emptied Tg box counts as blank under 'BT', which then takes the
+        # tan δ peak; other models keep the 400 for ''.
+        if shift_model == 'BT' and Tg == '':
+            Tg = None
+        Tg = as_float_or_none(Tg, 'Tg')
         C1 = as_float_or_none(data.get('C1'), 'C1')
         C2 = as_float_or_none(data.get('C2'), 'C2')
         Ea = as_float_or_none(data.get('Ea'), 'Ea')
@@ -162,8 +167,11 @@ def extract_data_from_file(request_id):
         if fit_settings not in [True, False]:
             return jsonify({'message': 'The fit settings must be either True or False'}), 400
 
-        if shift_model not in ['WLF', 'hybrid', 'manual', 'none']:
-            return jsonify({'message': 'The shift factor model must be one of WLF, hybrid, manual, none'}), 400
+        if shift_model not in ['WLF', 'hybrid', 'BT', 'manual', 'none']:
+            return jsonify({'message': 'The shift factor model must be one of WLF, hybrid, BT, manual, none'}), 400
+
+        if shift_model == 'BT' and domain != 'temperature':
+            return jsonify({'message': BT_FREQUENCY_DOMAIN_MESSAGE}), 400
         
         uploadData = upload_init(file_name, domain)
         if not uploadData:
@@ -189,6 +197,16 @@ def extract_data_from_file(request_id):
 
         # Perform shift variable estimation
 
+        # Booij-Thoone needs only a reference: with no table driving the
+        # transform a blank Tg takes the tan δ peak, and the WLF and hybrid
+        # parameters and their estimates are ignored.
+        if shift_model == 'BT':
+            C1_estimate = C2_estimate = Ea_estimate = TC_estimate = False
+            if shiftData:
+                Tg_estimate = False
+            elif Tg is None:
+                Tg_estimate = True
+
         # "Universal" Estimations for C1, C2
         if C1_estimate:
             C1 = UNIVERSAL_WLF_C1
@@ -213,9 +231,18 @@ def extract_data_from_file(request_id):
         # E_loss peak temperature is TL by convention, and it serves as the
         # default estimate of the WLF/Arrhenius crossover TC.
         if Tg_estimate:
-            Tg, warning = estimate_tg(uploadData["Temperature"],
-                                      uploadData["E Storage"],
-                                      uploadData["E Loss"])
+            try:
+                Tg, warning = estimate_tg(uploadData["Temperature"],
+                                          uploadData["E Storage"],
+                                          uploadData["E Loss"])
+            except ValueError:
+                if shift_model != 'BT':
+                    raise
+                raise ValueError(
+                    "The sweep has no tan δ peak to take as the Booij–Thoone "
+                    "reference temperature. Type a reference temperature, or "
+                    "upload a shift-factor file and choose 'manual'."
+                ) from None
             if warning:
                 estimate_warnings.append(warning)
         if TC_estimate:

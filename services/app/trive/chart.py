@@ -14,6 +14,8 @@ import plotly.graph_objects as go
 
 from app.utils.util import log_errors
 
+from .booij_thoone import (BT_MIN_TAN_DELTA, booij_thoone_log10_shift,
+                           booij_thoone_window)
 from .prony import prony_terms_for_span
 from .fit import smooth_prony_fit
 from .reduction import (
@@ -88,7 +90,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             they drive the temperature→frequency transform that feeds the Prony
             fit; in the frequency domain they (and shiftData) drive the
             frequency→temperature visualization only (manual/WLF/hybrid).
-        shift_model (str): 'WLF', 'hybrid', 'manual', or 'none'/None for no
+        shift_model (str): 'WLF', 'hybrid', 'BT', 'manual', or 'none'/None for no
             transform at all. 'none' is not merely "no usable parameters" — it
             means the caller did not ask for a transform, and in the frequency
             domain it suppresses the temperature figures rather than falling
@@ -147,8 +149,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         max_prony (int or None): reduction.prony_rank_limit on the master
             curve the fit consumed; None on the temperature preview.
         warnings (list of str): Notices for the user from the transform;
-            empty unless a temperature-domain WLF transform dropped rows,
-            in which case every figure also marks each cutoff (_wlf_drop).
+            empty unless a temperature-domain WLF or BT transform dropped
+            rows, in which case every figure also marks each cutoff
+            (_wlf_drop, _bt_drop).
         The tuple also carries number_of_prony as an attribute: the grid
         size the fit ran with, len(tau_i); None on the temperature preview.
 
@@ -195,8 +198,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     # The shift figure only exists when a transform is in play; both branches
     # overwrite this pair on their transform paths.
     shift_fig, shift_records = go.Figure(), []
-    # Set by a temperature-domain WLF transform that drops rows (_wlf_drop).
-    wlf_drop = None
+    # Set by a temperature-domain WLF or BT transform that drops rows
+    # (_wlf_drop, _bt_drop).
+    window_drop = None
 
     if domain == "frequency":
         if np.any(df['Frequency'].to_numpy() <= 0):
@@ -258,8 +262,10 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         # reference, and the route default-fills numeric estimates that may
         # legitimately be zero. Tg is required only for WLF (used as T_ref);
         # hybrid_shift uses TC as the WLF/Arrhenius crossover and never reads Tg.
+        # 'BT' needs only the sweep and Tg; V2 raises when Tg is missing.
         has_shift_params = (
             shiftData is not None
+            or shift_model == 'BT'
             or (shift_model == "WLF"
                 and Tg is not None and C1 is not None and C2 is not None)
             or (shift_model == "hybrid"
@@ -293,13 +299,16 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         if marker_data and 'Temperature' not in pd.DataFrame(marker_data).columns:
             marker_data = {'Temperature': np.sort(T_upload),
                            'a_T': pd.DataFrame(marker_data)['a_T'].to_numpy()}
+        bt_points = None
+        if shift_model == 'BT' and not shiftData:
+            bt_points, window_drop = _bt_drop(temp_sweep_data, Tg)
         shift_fig, shift_records = _build_shift_figure(
             marker_data, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
             (float(T_upload.min()), float(T_upload.max())),
-            shift_chi2_reduced,
+            shift_chi2_reduced, bt_points=bt_points,
         )
         if shift_model == 'WLF' and not shiftData:
-            wlf_drop = _wlf_drop(temp_sweep_data, Tg, C1, C2)
+            window_drop = _wlf_drop(temp_sweep_data, Tg, C1, C2)
         df = freq_sweep_data.rename(
             columns={"E'": 'E Storage', "E''": 'E Loss'},
         )
@@ -405,16 +414,16 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         tau_i, E_i, N_nz, fit_settings, fit_quality.covariance)
     coef_records = _build_coef_records(tau_i, E_i, fit_quality.covariance)
     warnings = []
-    if wlf_drop:
-        omegas = wlf_drop['frequencies']
-        for figs, xs in (((fig4, fig41, shift_fig), wlf_drop['temperatures']),
+    if window_drop:
+        omegas = window_drop['frequencies']
+        for figs, xs in (((fig4, fig41, shift_fig), window_drop['temperatures']),
                          ((fig1, fig11), omegas),
                          ((fig2, fig3), [1.0 / w for w in omegas])):
             for fig in figs:
                 _mark_cutoffs(fig, xs)
         _stamp_notice((fig1, fig11, fig2, fig3, fig4, fig41, shift_fig),
-                      wlf_drop['notice'])
-        warnings.append(wlf_drop['warning'])
+                      window_drop['notice'])
+        warnings.append(window_drop['warning'])
 
     return _ChartResult((fig1, fig11, fig2, fig3, fig4, fig41, coef_records,
                          shift_fig, shift_records, max_prony, warnings),
@@ -458,6 +467,53 @@ def _wlf_drop(temp_sweep_data, Tg, C1, C2):
             f"WLF shift: dropped {n_dropped} of {len(T)} rows {cut}, where "
             f"|log10 a_T| > {bound:g} or the row is at or below the WLF "
             f"pole at {Tg - C2:.1f} °C (Tg − C2)."
+        ),
+        'notice': (f"{n_dropped} of {len(T)} rows dropped {cut} "
+                   f"(vertical dashed line{'s' if len(phrases) > 1 else ''})"),
+        'temperatures': temperatures,
+        'frequencies': frequencies,
+    }
+
+
+def _bt_drop(temp_sweep_data, Tg):
+    """
+    The shift figure's points of a temperature-domain Booij-Thoone
+    transform, and what it dropped (None if nothing).
+
+    The points are (temperatures, a_T) at each distinct kept temperature,
+    ascending. The drop is a dict shaped as _wlf_drop's, whose cutoffs are
+    the last kept temperature on each side rows were dropped, and the master
+    curve frequency of that row: its source frequency (1.0 without a
+    Frequency column) times its a_T.
+    """
+    df = temp_sweep_data.sort_values('Temperature')
+    T = df['Temperature'].to_numpy(dtype=float)
+    E_stor = df["E'"].to_numpy(dtype=float)
+    E_loss = df["E''"].to_numpy(dtype=float)
+    keep = booij_thoone_window(T, E_stor, E_loss, Tg)
+    a_T = 10.0 ** booij_thoone_log10_shift(T, E_stor, E_loss, Tg)
+    T_kept, first = np.unique(T[keep], return_index=True)
+    points = (T_kept, a_T[keep][first])
+    n_dropped = int(np.count_nonzero(~keep))
+    if n_dropped == 0:
+        return points, None
+    omega = (df['Frequency'].to_numpy(dtype=float)
+             if 'Frequency' in df.columns else np.ones(len(T)))
+    kept = np.flatnonzero(keep)
+    temperatures, frequencies, phrases = [], [], []
+    for side, row, dropped in (
+            ('below', kept[0], np.any(~keep & (T < T_kept[0]))),
+            ('above', kept[-1], np.any(~keep & (T > T_kept[-1])))):
+        if dropped:
+            temperatures.append(T[row])
+            frequencies.append(omega[row] * a_T[row])
+            phrases.append(f"{side} {T[row]:g} °C")
+    cut = ' and '.join(phrases)
+    return points, {
+        'warning': (
+            f"Booij–Thoone shift: dropped {n_dropped} of {len(T)} rows {cut}, "
+            f"where tan δ is below {BT_MIN_TAN_DELTA:g} and the shift factors "
+            "are too noise-sensitive to use."
         ),
         'notice': (f"{n_dropped} of {len(T)} rows dropped {cut} "
                    f"(vertical dashed line{'s' if len(phrases) > 1 else ''})"),

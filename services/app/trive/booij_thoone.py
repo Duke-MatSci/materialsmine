@@ -72,11 +72,11 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
     for name, E in (('storage', E_stor), ('loss', E_loss)):
         if not np.all(np.isfinite(E) & (E > 0)):
             raise ValueError(
-                f"Booij-Thoone shift factors need every {name} modulus to be "
+                f"Booij–Thoone shift factors need every {name} modulus to be "
                 "positive and finite.")
     if len(np.unique(T)) < 2:
         raise ValueError(
-            "Booij-Thoone shift factors need at least two distinct "
+            "Booij–Thoone shift factors need at least two distinct "
             "temperatures.")
     if not T.min() <= T_ref <= T.max():
         raise ValueError(
@@ -92,7 +92,7 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
             T_peak = T[order][argmax_peak(E_loss[order] / E_stor[order])]
         except ValueError:
             raise ValueError(
-                "The sweep has no tan delta peak, which the rubber "
+                "The sweep has no tan δ peak, which the rubber "
                 "correction above the glass transition needs.") from None
         above = T > T_peak
         log_E[above] -= np.log10((T[above] + _KELVIN) / (T_peak + _KELVIN))
