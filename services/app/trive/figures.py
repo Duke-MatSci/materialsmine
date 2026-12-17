@@ -752,8 +752,8 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
     Parameters:
         shiftData: Optional {'Temperature': ..., 'a_T': ...} mapping from
             upload_init(..., 'shift'); falsy for none.
-        shift_model (str): 'WLF', 'hybrid', 'manual', or 'none'/None. Only
-            'WLF' and 'hybrid' can draw a model curve.
+        shift_model (str): 'WLF', 'hybrid', 'BT', 'manual', or 'none'/None.
+            Only 'WLF' and 'hybrid' can draw a model curve.
         Tg, TC, C1, C2, Ea: Shift-model parameters; the curve is skipped
             unless its model's full set is present (Tg/C1/C2 for WLF,
             TC/C1/C2/Ea for hybrid).
@@ -859,23 +859,11 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
     if not frames:
         return go.Figure(), []
 
-    fig = px.line(
-        pd.concat(frames, ignore_index=True),
-        x='Temperature', y='a_T',
-        log_y=True,
-        color='Type', line_dash='Type',
+    fig = _plot_shift_frames(
+        frames, line_dash='Type',
         line_dash_map={'Experiment': 'solid', model_label: 'dash'},
-        labels={'Temperature': 'Temperature (C)',
-                # Plotly renders HTML in axis titles, so the subscript can be
-                # a real capital T (the tab label makes do with Unicode ₜ).
-                'a_T': 'Shift Factor, a<sub>T</sub>'},
     )
     fig.update_traces(mode='markers', selector=dict(name='Experiment'))
-    fig.update_layout(
-        autosize=False, margin=dict(l=80, r=60, t=60, b=80),
-        legend_title='Type',
-    )
-    fig.update_yaxes(exponentformat='power')
     if chi2_reduced is not None:
         _stamp_notice((fig,), f"misfit (χ²/ν) = {chi2_reduced:.3g} | lower is better")
 
@@ -899,7 +887,31 @@ def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
     return fig, records
 
 
-_BT_LABEL = 'Booij–Thoone a_T'
+_BT_LABEL = 'Booij–Thoone'
+
+
+def _plot_shift_frames(frames, **px_kwargs):
+    """
+    The shift figure's log-y a_T vs Temperature plot of frames, each row
+    of which names its trace in 'Type'; px_kwargs go to px.line.
+    """
+    fig = px.line(
+        pd.concat(frames, ignore_index=True),
+        x='Temperature', y='a_T',
+        log_y=True,
+        color='Type',
+        labels={'Temperature': 'Temperature (C)',
+                # Plotly renders HTML in axis titles, so the subscript can be
+                # a real capital T (the tab label makes do with Unicode ₜ).
+                'a_T': 'Shift Factor, a<sub>T</sub>'},
+        **px_kwargs,
+    )
+    fig.update_layout(
+        autosize=False, margin=dict(l=80, r=60, t=60, b=80),
+        legend_title='Type',
+    )
+    fig.update_yaxes(exponentformat='power')
+    return fig
 
 
 def _reference_scale(T_meas, a_meas, T_ref):
@@ -950,18 +962,8 @@ def _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg):
     frames.append(pd.DataFrame({
         'Temperature': T_bt, 'a_T': scale * a_bt, 'Type': _BT_LABEL,
     }))
-    fig = px.line(
-        pd.concat(frames, ignore_index=True),
-        x='Temperature', y='a_T', log_y=True, color='Type',
-        labels={'Temperature': 'Temperature (C)',
-                'a_T': 'Shift Factor, a<sub>T</sub>'},
-    )
+    fig = _plot_shift_frames(frames)
     fig.update_traces(mode='markers')
-    fig.update_layout(
-        autosize=False, margin=dict(l=80, r=60, t=60, b=80),
-        legend_title='Type',
-    )
-    fig.update_yaxes(exponentformat='power')
     if unaligned:
         _stamp_notice((fig,), (
             f"the shift-factor file does not reach the reference temperature "

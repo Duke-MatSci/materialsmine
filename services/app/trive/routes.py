@@ -241,7 +241,7 @@ def extract_data_from_file(request_id):
                 raise ValueError(
                     "The sweep has no tan δ peak to take as the Booij–Thoone "
                     "reference temperature. Type a reference temperature, or "
-                    "upload a shift-factor file and choose 'manual'."
+                    "use a shift-factor file instead."
                 ) from None
             if warning:
                 estimate_warnings.append(warning)

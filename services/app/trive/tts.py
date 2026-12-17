@@ -34,7 +34,7 @@ VIS_REF_FREQUENCY = 1.0
 BT_FREQUENCY_DOMAIN_MESSAGE = (
     "The Booij–Thoone shift model needs the temperature sweep itself; a "
     "frequency-domain master curve has no temperatures to derive it from. "
-    "Upload a shift-factor file and choose 'manual' instead."
+    "Use a shift-factor file instead."
 )
 
 
@@ -442,8 +442,9 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
 
     Raises:
         ValueError: If the shift table cannot be inverted, shift_model is
-            'BT' without a table, WLF or hybrid parameters are incomplete, or the inverse WLF/hybrid hits a
-            singularity or the hybrid's WLF horizon.
+            'BT' without a table, WLF or hybrid parameters are incomplete,
+            or the inverse WLF/hybrid hits a singularity or the hybrid's WLF
+            horizon.
     """
     if shiftData:
         try:

@@ -114,7 +114,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         shift_reference: Optional measured shift factors
             {'Temperature': ..., 'a_T': ...} drawn as the shift figure's
             Experiment markers WITHOUT driving the transform — the comparison
-            case for a WLF/hybrid model, where supplying shiftData instead
+            case for a WLF/hybrid/BT model, where supplying shiftData instead
             would make the transform apply the table. Ignored when shiftData
             is present (shiftData already supplies the markers).
 
@@ -143,7 +143,8 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             carries its 1-sigma bounds, 'E_i_lower' and 'E_i_upper'.
         fig5 (plotly.graph_objects.Figure): The shift-factor figure (a_T vs
             Temperature): uploaded shift factors as markers and/or the
-            WLF/hybrid model curve. Empty when no transform was requested or
+            WLF/hybrid model curve, or Booij-Thoone's a_T as markers.
+            Empty when no transform was requested or
             nothing is drawable (see _build_shift_figure).
         shift_records (list): The table behind fig5; [] when fig5 is empty.
         max_prony (int or None): reduction.prony_rank_limit on the master
@@ -158,7 +159,8 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     Raises:
         ValueError: If the uploaded data is empty, contains non-finite values,
             has non-positive frequency values where positives are required, or
-            has non-positive values in an optional error column.
+            has non-positive values in an optional error column, or if a
+            temperature-domain 'BT' transform has neither Tg nor shiftData.
         AssertionError: If domain or uploadData keys do not match the contract;
             this signals a server bug, not user-fixable input.
 
@@ -461,18 +463,12 @@ def _wlf_drop(temp_sweep_data, Tg, C1, C2):
         temperatures.append(hot)
         frequencies.append(10.0 ** -bound * omega[kept[-1]])
         phrases.append(f"above {hot:.1f} °C")
-    cut = ' and '.join(phrases)
-    return {
-        'warning': (
-            f"WLF shift: dropped {n_dropped} of {len(T)} rows {cut}, where "
-            f"|log10 a_T| > {bound:g} or the row is at or below the WLF "
-            f"pole at {Tg - C2:.1f} °C (Tg − C2)."
-        ),
-        'notice': (f"{n_dropped} of {len(T)} rows dropped {cut} "
-                   f"(vertical dashed line{'s' if len(phrases) > 1 else ''})"),
-        'temperatures': temperatures,
-        'frequencies': frequencies,
-    }
+    return _drop_report(
+        'WLF', n_dropped, len(T), phrases,
+        f"|log10 a_T| > {bound:g} or the row is at or below the WLF "
+        f"pole at {Tg - C2:.1f} °C (Tg − C2)",
+        temperatures, frequencies,
+    )
 
 
 def _bt_drop(temp_sweep_data, Tg):
@@ -508,14 +504,26 @@ def _bt_drop(temp_sweep_data, Tg):
             temperatures.append(T[row])
             frequencies.append(omega[row] * a_T[row])
             phrases.append(f"{side} {T[row]:g} °C")
+    return points, _drop_report(
+        'Booij–Thoone', n_dropped, len(T), phrases,
+        f"tan δ is below {BT_MIN_TAN_DELTA:g} and the shift factors are "
+        "too noise-sensitive to use",
+        temperatures, frequencies,
+    )
+
+
+def _drop_report(model, n_dropped, n_rows, phrases, reason, temperatures,
+                 frequencies):
+    """
+    The dict _wlf_drop and _bt_drop return: the user-facing 'warning' and
+    figure 'notice' naming each side's cut phrase, joined with "and", and
+    the cutoffs as given.
+    """
     cut = ' and '.join(phrases)
-    return points, {
-        'warning': (
-            f"Booij–Thoone shift: dropped {n_dropped} of {len(T)} rows {cut}, "
-            f"where tan δ is below {BT_MIN_TAN_DELTA:g} and the shift factors "
-            "are too noise-sensitive to use."
-        ),
-        'notice': (f"{n_dropped} of {len(T)} rows dropped {cut} "
+    return {
+        'warning': (f"{model} shift: dropped {n_dropped} of {n_rows} rows "
+                    f"{cut}, where {reason}."),
+        'notice': (f"{n_dropped} of {n_rows} rows dropped {cut} "
                    f"(vertical dashed line{'s' if len(phrases) > 1 else ''})"),
         'temperatures': temperatures,
         'frequencies': frequencies,
