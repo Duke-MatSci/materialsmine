@@ -1,5 +1,6 @@
 // Pure helpers for the Tri-VE shift-factor source: which sources each domain
-// offers and the transform fields an extract request carries. No Vue imports,
+// offers, the transform fields an extract request carries, and the note a
+// blank result tab shows. No Vue imports,
 // so they run under jest's node environment.
 
 export type ShiftDomain = 'temperature' | 'frequency';

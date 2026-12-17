@@ -101,8 +101,9 @@
       selected shift factors
     </div>
 
-    <!-- The cross-domain charts are only built when a transform was requested.
-         Say why the tab is blank rather than leaving the user staring at it. -->
+    <!-- The cross-domain and shift-factor charts are only built once a shift
+         transform has run. Say what the blank tab is still missing rather
+         than leaving the user staring at it. -->
     <div class="dynamfit-note dynamfit-note--below" v-if="blankNote">
       <b>Note:</b> {{ blankNote }}
     </div>
@@ -113,7 +114,7 @@
 import { computed, ref, watch } from 'vue';
 import { useStore } from 'vuex';
 import PlotlyView from '@/components/explorer/PlotlyView.vue';
-import { blankTabNote } from '@/composables/useDynamfitShiftSource';
+import { blankTabNote, type ResultTab } from '@/composables/useDynamfitShiftSource';
 import TableComponent from '@/components/explorer/TableComponent.vue';
 import { downloadCsv, toCsvBaseName } from '@/composables/useCsvDownload';
 
@@ -201,7 +202,7 @@ const dynamfit = computed(() => store.getters['explorer/dynamfit']);
 const blankNote = computed(() => {
   const domain = isTempData.value ? 'temperature' : isFrequencyData.value ? 'frequency' : null;
   if (!domain) return null;
-  let tab: 'shift' | 'frequency' | 'temperature';
+  let tab: ResultTab;
   let built: boolean;
   if (onShiftTab.value) {
     [tab, built] = ['shift', shiftChartBuilt.value];
