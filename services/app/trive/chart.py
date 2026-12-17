@@ -475,8 +475,8 @@ def _wlf_drop(temp_sweep_data, Tg, C1, C2):
         frequencies.append(10.0 ** -bound * omega[kept[-1]])
         phrases.append(f"above {hot:.1f} °C")
     return _drop_report(
-        'WLF', n_dropped, len(T), phrases,
-        f"|log10 a_T| > {bound:g} or the row is at or below the WLF "
+        'WLF shift', n_dropped, len(T), phrases,
+        f"where |log10 a_T| > {bound:g} or the row is at or below the WLF "
         f"pole at {Tg - C2:.1f} °C (Tg − C2)",
         temperatures, frequencies,
     )
@@ -504,21 +504,11 @@ def _bt_drop(temp_sweep_data, Tg):
     n_dropped = int(np.count_nonzero(~keep))
     if n_dropped == 0:
         return points, None
-    omega = (df['Frequency'].to_numpy(dtype=float)
-             if 'Frequency' in df.columns else np.ones(len(T)))
-    kept = np.flatnonzero(keep)
-    temperatures, frequencies, phrases = [], [], []
-    for side, row, dropped in (
-            ('below', kept[0], np.any(~keep & (T < T_kept[0]))),
-            ('above', kept[-1], np.any(~keep & (T > T_kept[-1])))):
-        if dropped:
-            temperatures.append(T[row])
-            frequencies.append(omega[row] * a_T[row])
-            phrases.append(f"{side} {T[row]:g} °C")
+    temperatures, frequencies, phrases = _last_kept_cutoffs(df, keep, a_T)
     return points, _drop_report(
-        'Booij–Thoone', n_dropped, len(T), phrases,
-        f"tan δ is below {BT_MIN_TAN_DELTA:g} and the shift factors are "
-        "too noise-sensitive to use",
+        'Booij–Thoone shift', n_dropped, len(T), phrases,
+        f"where tan δ is below {BT_MIN_TAN_DELTA:g} and the shift factors "
+        "are too noise-sensitive to use",
         temperatures, frequencies,
     )
 
@@ -527,9 +517,9 @@ def _table_drop(temp_sweep_data, shiftData):
     """
     What a shift-factor file dropped from a temperature sweep for lying
     more than SHIFT_TABLE_EDGE_TOLERANCE past its temperature range, or
-    None if nothing. Shaped as _bt_drop's: the cutoffs are the last kept
-    temperature on each side rows were dropped, and that row's master
-    curve frequency. Rows the 15-decade guard drops are not counted.
+    None if nothing. Shaped as _bt_drop's, with its cutoffs at the last
+    kept rows (_last_kept_cutoffs). Rows the 15-decade guard drops are not
+    counted.
     """
     df = temp_sweep_data.sort_values('Temperature')
     T = df['Temperature'].to_numpy(dtype=float)
@@ -538,6 +528,24 @@ def _table_drop(temp_sweep_data, shiftData):
     if n_dropped == 0 or not np.any(keep):
         return None
     T_tab, _ = shift_table_curve(shiftData)
+    temperatures, frequencies, phrases = _last_kept_cutoffs(
+        df, keep, 10.0 ** np.where(keep, log_a_T, 0.0))
+    return _drop_report(
+        'Uploaded shift-factor file', n_dropped, len(T), phrases,
+        f"which lie more than {SHIFT_TABLE_EDGE_TOLERANCE:g} °C outside "
+        f"its temperature range, {T_tab[0]:g} to {T_tab[-1]:g} °C",
+        temperatures, frequencies,
+    )
+
+
+def _last_kept_cutoffs(df, keep, a_T):
+    """
+    The cutoffs of a drop from the sweep df (sorted by Temperature) at the
+    last kept row on each side rows were dropped, as three lists: the row's
+    temperature, its master-curve frequency (its source frequency, 1.0
+    without a Frequency column, times its a_T) and the phrase naming it.
+    """
+    T = df['Temperature'].to_numpy(dtype=float)
     omega = (df['Frequency'].to_numpy(dtype=float)
              if 'Frequency' in df.columns else np.ones(len(T)))
     kept = np.flatnonzero(keep)
@@ -547,15 +555,9 @@ def _table_drop(temp_sweep_data, shiftData):
             ('above', kept[-1], np.any(~keep & (T > T[kept[-1]])))):
         if dropped:
             temperatures.append(T[row])
-            frequencies.append(omega[row] * 10.0 ** log_a_T[row])
+            frequencies.append(omega[row] * a_T[row])
             phrases.append(f"{side} {T[row]:g} °C")
-    return _drop_report(
-        'Uploaded', n_dropped, len(T), phrases,
-        "the rows lie more than "
-        f"{SHIFT_TABLE_EDGE_TOLERANCE:g} °C outside the shift-factor "
-        f"file's temperature range, {T_tab[0]:g} to {T_tab[-1]:g} °C",
-        temperatures, frequencies,
-    )
+    return temperatures, frequencies, phrases
 
 
 def _view_drop(freq_sweep_data, shiftData):
@@ -584,17 +586,18 @@ def _view_drop(freq_sweep_data, shiftData):
     }
 
 
-def _drop_report(model, n_dropped, n_rows, phrases, reason, temperatures,
+def _drop_report(label, n_dropped, n_rows, phrases, reason, temperatures,
                  frequencies):
     """
-    The dict _wlf_drop and _bt_drop return: the user-facing 'warning' and
-    figure 'notice' naming each side's cut phrase, joined with "and", and
+    The dict _wlf_drop, _bt_drop and _table_drop return: the user-facing
+    'warning', led by label and closed by the reason clause, and figure
+    'notice', both naming each side's cut phrase, joined with "and", and
     the cutoffs as given.
     """
     cut = ' and '.join(phrases)
     return {
-        'warning': (f"{model} shift: dropped {n_dropped} of {n_rows} rows "
-                    f"{cut}, where {reason}."),
+        'warning': (f"{label}: dropped {n_dropped} of {n_rows} rows "
+                    f"{cut}, {reason}."),
         'notice': (f"{n_dropped} of {n_rows} rows dropped {cut} "
                    f"(vertical dashed line{'s' if len(phrases) > 1 else ''})"),
         'temperatures': temperatures,

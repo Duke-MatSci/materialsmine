@@ -239,7 +239,7 @@ class TestUpdateLineChartFrequencyShift(unittest.TestCase):
         self.assertEqual(len(manual), 11)
         # The manual mapping reached fig4: its temperature axis differs from a
         # WLF evaluation (a different shape alone already proves it, since
-        # np.interp clamps).
+        # points beyond the table's a_T range are left out).
         mt, dt = self._fig4_temps(manual), self._fig4_temps(wlf)
         self.assertFalse(mt.shape == dt.shape and np.allclose(mt, dt))
 

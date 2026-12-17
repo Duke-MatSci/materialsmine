@@ -138,9 +138,9 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
             not match the data file's row count or grid (log10 a_T is
             averaged over the file's equal temperatures; rows up to
             SHIFT_TABLE_EDGE_TOLERANCE past its temperature range are
-            extrapolated, and rows further out are dropped). Without a 'Temperature'
-            column, a_T is used positionally and must match the row count of
-            temp_sweep_data sorted by Temperature ascending.
+            extrapolated, and rows further out are dropped). Without a
+            'Temperature' column, a_T is used positionally and must match
+            the row count of temp_sweep_data sorted by Temperature ascending.
 
     Returns:
         pd.DataFrame: Frequency-sweep data at T_ref with columns
@@ -150,7 +150,8 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         guard), and under WLF so is every row at or below the pole
         Tg - C2 (see wlf_window), so the result may be shorter than the input.
         'BT' skips that guard: it drops the rows outside booij_thoone_window
-        and any with a non-finite a_T.
+        and any with a non-finite a_T. A shift table with temperatures also
+        drops the rows more than SHIFT_TABLE_EDGE_TOLERANCE past its range.
 
     Raises:
         ValueError: If shift_model is 'manual' without shiftData, if a
@@ -390,6 +391,7 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
     Returns:
         pd.DataFrame: Temperature-sweep data at omega_ref with columns
         ['Frequency', 'Temperature', "E'", "E''"], sorted by Temperature.
+        Master-curve points beyond a shift table's a_T range are left out.
 
     Raises:
         ValueError, KeyError, AssertionError: If the shift table lacks the
@@ -493,6 +495,7 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
     Returns:
         pd.DataFrame: Temperature-sweep data at omega_ref with columns
         ['Frequency', 'Temperature', "E'", "E''"], sorted by Temperature.
+        Master-curve points beyond a shift table's a_T range are left out.
 
     Raises:
         ValueError: If the shift table cannot be inverted, shift_model is
