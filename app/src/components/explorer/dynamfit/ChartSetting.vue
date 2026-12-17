@@ -918,8 +918,8 @@ const applyDefaultPronyTerms = (fileText: string): void => {
 // Clear everything inside the ω-T segment — source, reference temperature,
 // estimate flag, shift file — without touching the checkbox
 // itself. skipTtspWatchers marks the writes as programmatic, keeping the
-// transformMethod watcher's cascade (and the Update link) from firing over
-// a reset.
+// ω-T checkbox, reference-temperature and estimate watchers from arming the
+// Update link or refitting over a reset.
 const resetTtspSegment = (): void => {
   skipTtspWatchers.value = true;
   transformMethod.value = '';

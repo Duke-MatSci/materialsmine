@@ -198,8 +198,9 @@ export default {
       }
       if (gen !== state.dynamfitResetCount) return;
       commit('setDynamfitData', data);
-      // Server-side cautions that don't fail the request — today, estimated
-      // Tg/TL peaks sitting suspiciously close to the data's temperature edge.
+      // Server-side cautions that don't fail the request — today, an estimated
+      // Tg sitting suspiciously close to the data's temperature edge, or rows
+      // a shift transform dropped.
       const warnings: string[] = Array.isArray(data?.warnings) ? data.warnings : [];
       if (warnings.length) {
         commit(

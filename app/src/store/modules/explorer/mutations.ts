@@ -91,7 +91,7 @@ export default {
   },
   setDynamfitTransformMethod(
     state: ExplorerState,
-    payload: 'none' | 'BT' | 'manual'
+    payload: ExplorerState['dynamfitTransformMethod']
   ): void {
     state.dynamfitTransformMethod = payload;
   },

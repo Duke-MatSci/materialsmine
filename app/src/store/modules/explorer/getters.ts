@@ -40,7 +40,7 @@ export default {
   dynamfit(state: ExplorerState): ExplorerState['dynamfit'] {
     return state.dynamfit;
   },
-  getDynamfitTransformMethod(state: ExplorerState): 'none' | 'BT' | 'manual' {
+  getDynamfitTransformMethod(state: ExplorerState): ExplorerState['dynamfitTransformMethod'] {
     return state.dynamfitTransformMethod;
   },
   getDynamfitManualFile(state: ExplorerState): string {
