@@ -20,10 +20,10 @@ from .prony import prony_terms_for_span
 from .fit import smooth_prony_fit
 from .reduction import (
     _fit_grid_gauss_newton_terms, prony_rank_limit, prony_resolution)
-from .tts import (MAX_ABS_LOG10_SHIFT, SHIFT_TABLE_EDGE_TOLERANCE,
+from .tts import (SHIFT_TABLE_EDGE_TOLERANCE,
                   VIS_REF_FREQUENCY, shift_table_curve, shift_table_shift,
                   tts_frequency_to_temperature_V2,
-                  tts_temperature_to_frequency_V2, wlf_window)
+                  tts_temperature_to_frequency_V2)
 from .figures import (
     _annotate_decimation,
     _annotate_fit_quality,
@@ -70,9 +70,9 @@ class _ChartResult(tuple):
 
 @log_errors
 def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, domain,
-                      Tg=None, C1=None, C2=None, Ea=None, TC=None, shift_model=None, shiftData=None,
-                      relative_error=RELATIVE_ERROR_DEFAULT, error_scale=1.0, a_T_ref=None,
-                      shift_chi2_reduced=None, shift_reference=None):
+                      Tg=None, shift_model=None, shiftData=None,
+                      relative_error=RELATIVE_ERROR_DEFAULT, error_scale=1.0,
+                      shift_reference=None):
     """
     Update the Tri-VE figures and Prony coefficient table for an uploaded dataset.
 
@@ -88,15 +88,13 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         fit_settings (bool): If True, overlay the basis scatter on the
             relaxation modulus and spectrum figures.
         domain (str): 'frequency' or 'temperature'.
-        Tg, C1, C2, Ea, TC: Shift-model parameters. In the temperature domain
-            they drive the temperature→frequency transform that feeds the Prony
-            fit; in the frequency domain they (and shiftData) drive the
-            frequency→temperature visualization only (manual/WLF/hybrid).
-        shift_model (str): 'WLF', 'hybrid', 'BT', 'manual', or 'none'/None for no
-            transform at all. 'none' is not merely "no usable parameters" — it
-            means the caller did not ask for a transform, and in the frequency
-            domain it suppresses the temperature figures rather than falling
-            back to the universal-WLF view.
+        Tg: The Booij-Thoone reference temperature, used only in the
+            temperature domain's 'BT' transform that feeds the Prony fit.
+        shift_model (str): 'BT', 'manual', or 'none'/None for no
+            transform at all. 'none' means the caller did not ask for a
+            transform, and in the frequency domain it suppresses the
+            temperature figures. There, only shiftData can drive the
+            frequency→temperature visualization.
         shiftData: Optional precomputed shift factors {'Temperature': ..., 'a_T': ...}.
             Supplying one counts as requesting a transform even under 'none'.
         relative_error (float): Fractional uncertainty used to synthesize the
@@ -107,16 +105,10 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             columns when present; 1.0 uses them as supplied. Ignored when the
             upload has none. Kept separate from relative_error so each widget
             mode has a wire field the other mode cannot corrupt.
-        a_T_ref (float): Vertical offset for the model curve on the shift
-            figure (from fit_hybrid_coefficients via /fit-shift/). Display
-            only — the transform itself never reads it.
-        shift_chi2_reduced (float): Fit-time reduced chi-squared of the shift
-            fit, stamped on the shift figure when present. Display only; see
-            _build_shift_figure for why it is not recomputed here.
         shift_reference: Optional measured shift factors
             {'Temperature': ..., 'a_T': ...} drawn as the shift figure's
             Experiment markers WITHOUT driving the transform — the comparison
-            case for a WLF/hybrid/BT model, where supplying shiftData instead
+            case for a BT transform, where supplying shiftData instead
             would make the transform apply the table. Ignored when shiftData
             is present (shiftData already supplies the markers).
 
@@ -144,17 +136,17 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             (see _build_coef_records); with a covariance each row also
             carries its 1-sigma bounds, 'E_i_lower' and 'E_i_upper'.
         fig5 (plotly.graph_objects.Figure): The shift-factor figure (a_T vs
-            Temperature): uploaded shift factors as markers and/or the
-            WLF/hybrid model curve, or Booij-Thoone's a_T as markers.
+            Temperature): uploaded shift factors as markers, or
+            Booij-Thoone's a_T as markers.
             Empty when no transform was requested or
             nothing is drawable (see _build_shift_figure).
         shift_records (list): The table behind fig5; [] when fig5 is empty.
         max_prony (int or None): reduction.prony_rank_limit on the master
             curve the fit consumed; None on the temperature preview.
         warnings (list of str): Notices for the user from the transform;
-            empty unless a temperature-domain WLF, BT or shift-factor file
+            empty unless a temperature-domain BT or shift-factor file
             transform dropped rows, in which case every figure also marks
-            each cutoff (_wlf_drop, _bt_drop, _table_drop), or the
+            each cutoff (_bt_drop, _table_drop), or the
             frequency domain's temperature view dropped master-curve points
             beyond the shift-factor file's a_T range (_view_drop).
         The tuple also carries number_of_prony as an attribute: the grid
@@ -204,8 +196,8 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     # The shift figure only exists when a transform is in play; both branches
     # overwrite this pair on their transform paths.
     shift_fig, shift_records = go.Figure(), []
-    # Set by a temperature-domain WLF or BT transform that drops rows
-    # (_wlf_drop, _bt_drop) or a shift-factor file (_table_drop).
+    # Set by a temperature-domain BT transform that drops rows
+    # (_bt_drop) or a shift-factor file (_table_drop).
     window_drop = None
     warnings = []
 
@@ -220,48 +212,30 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         # but an *intent* test rather than a capability one: the temperature
         # axis is a transform of the upload, not the upload itself, so it is
         # only drawn when a transform was actually requested. Once requested,
-        # unusable inputs RAISE out of V2 (incomplete or singular WLF/hybrid,
-        # uninvertible shift table) and surface as the route's 400 snackbar —
-        # the silent universal-WLF fallback is gone.
+        # unusable inputs RAISE out of V2 (no shift-factor file, or an
+        # uninvertible one) and surface as the route's 400 snackbar.
         if shift_model in (None, 'none') and shiftData is None:
             fig4 = go.Figure()
             fig41 = go.Figure()
         else:
             temp_sweep_data = tts_frequency_to_temperature_V2(
                 freq_sweep_data, shift_model,
-                Tg=Tg, TC=TC, C1=C1, C2=C2, Ea=Ea, shiftData=shiftData,
+                Tg=Tg, shiftData=shiftData,
             )
             plot_temp, temp_decimation = _decimate_for_plot(temp_sweep_data)
             fig4, fig41 = _build_temperature_figures(plot_temp)
             _annotate_decimation((fig4, fig41), temp_decimation)
             # Label the provenance: this axis is synthesized, not measured,
-            # and the user should see which inverse produced it.
-            if shiftData:
-                _stamp_notice((fig4, fig41), (
-                    "temperature view inverted from the uploaded shift factors "
-                    "(visualization only — the fit uses the frequency data)"
-                ))
-                view_drop = _view_drop(freq_sweep_data, shiftData)
-                if view_drop:
-                    _stamp_notice((fig4, fig41), view_drop['notice'])
-                    warnings.append(view_drop['warning'])
-            elif shift_model == 'hybrid':
-                _stamp_notice((fig4, fig41), (
-                    f"temperature view via inverse hybrid at Tc = {TC:g} °C "
-                    "(visualization only — the fit uses the frequency data)"
-                ))
-            else:
-                _stamp_notice((fig4, fig41), (
-                    f"temperature view via inverse WLF at Tg = {Tg:g} °C "
-                    "(visualization only — the fit uses the frequency data)"
-                ))
-            T_derived = temp_sweep_data['Temperature'].to_numpy()
-            shift_fig, shift_records = _build_shift_figure(
-                shiftData or shift_reference,
-                shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
-                (float(T_derived.min()), float(T_derived.max())),
-                shift_chi2_reduced,
-            )
+            # and the user should see where it came from.
+            _stamp_notice((fig4, fig41), (
+                "temperature view inverted from the uploaded shift factors "
+                "(visualization only — the fit uses the frequency data)"
+            ))
+            view_drop = _view_drop(freq_sweep_data, shiftData)
+            if view_drop:
+                _stamp_notice((fig4, fig41), view_drop['notice'])
+                warnings.append(view_drop['warning'])
+            shift_fig, shift_records = _build_shift_figure(shiftData, Tg)
 
     elif domain == "temperature":
         temp_sweep_data = df.rename(columns={'E Storage': "E'", 'E Loss': "E''"})
@@ -271,18 +245,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
 
         # `is not None` rather than truthy checks: Tg = 0 °C is a valid
         # reference, and the route default-fills numeric estimates that may
-        # legitimately be zero. Tg is required only for WLF (used as T_ref);
-        # hybrid_shift uses TC as the WLF/Arrhenius crossover and never reads Tg.
+        # legitimately be zero.
         # 'BT' needs only the sweep and Tg; V2 raises when Tg is missing.
-        has_shift_params = (
-            shiftData is not None
-            or shift_model == 'BT'
-            or (shift_model == "WLF"
-                and Tg is not None and C1 is not None and C2 is not None)
-            or (shift_model == "hybrid"
-                and TC is not None and C1 is not None and C2 is not None
-                and Ea is not None)
-        )
+        has_shift_params = shiftData is not None or shift_model == 'BT'
         if not has_shift_params:
             # No way to bring temperature data onto a master curve, so the
             # frequency-domain figures and coefficient table are not produced
@@ -296,7 +261,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
 
         freq_sweep_data = tts_temperature_to_frequency_V2(
             temp_sweep_data, shift_model,
-            Tg=Tg, TC=TC, C1=C1, C2=C2, Ea=Ea, shiftData=shiftData,
+            Tg=Tg, shiftData=shiftData,
         )
 
         # Built after the transform so tts_temperature_to_frequency_V2 keeps
@@ -314,12 +279,8 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         if shift_model == 'BT' and not shiftData:
             bt_points, window_drop = _bt_drop(temp_sweep_data, Tg)
         shift_fig, shift_records = _build_shift_figure(
-            marker_data, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
-            (float(T_upload.min()), float(T_upload.max())),
-            shift_chi2_reduced, bt_points=bt_points,
+            marker_data, Tg, bt_points=bt_points,
         )
-        if shift_model == 'WLF' and not shiftData:
-            window_drop = _wlf_drop(temp_sweep_data, Tg, C1, C2)
         if (shiftData
                 and 'Temperature' in pd.DataFrame(shiftData).columns):
             window_drop = _table_drop(temp_sweep_data, shiftData)
@@ -443,52 +404,13 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
                         len(tau_i))
 
 
-def _wlf_drop(temp_sweep_data, Tg, C1, C2):
-    """
-    What a temperature-domain WLF transform dropped, or None if nothing.
-
-    Returns a dict with the user-facing 'warning', the figure 'notice', and
-    the cutoff of each window edge rows were dropped past: 'temperatures'
-    for the temperature axes and 'frequencies' for the master curve. An
-    edge's frequency is 10**(+-MAX_ABS_LOG10_SHIFT) times the source
-    frequency of the kept row nearest it (1.0 without a Frequency column).
-    """
-    df = temp_sweep_data.sort_values('Temperature')
-    T = df['Temperature'].to_numpy()
-    keep = wlf_window(T, Tg, C1, C2)
-    n_dropped = int(np.count_nonzero(~keep))
-    if n_dropped == 0 or not np.any(keep):
-        return None
-    omega = (df['Frequency'].to_numpy() if 'Frequency' in df.columns
-             else np.ones(len(T)))
-    kept = np.flatnonzero(keep)
-    bound = MAX_ABS_LOG10_SHIFT
-    temperatures, frequencies, phrases = [], [], []
-    if np.any(~keep & (T < Tg)):
-        cold = Tg - bound * C2 / (C1 + bound)
-        temperatures.append(cold)
-        frequencies.append(10.0 ** bound * omega[kept[0]])
-        phrases.append(f"below {cold:.1f} °C")
-    if np.any(~keep & (T > Tg)):
-        hot = Tg + bound * C2 / (C1 - bound)
-        temperatures.append(hot)
-        frequencies.append(10.0 ** -bound * omega[kept[-1]])
-        phrases.append(f"above {hot:.1f} °C")
-    return _drop_report(
-        'WLF shift', n_dropped, len(T), phrases,
-        f"where |log10 a_T| > {bound:g} or the row is at or below the WLF "
-        f"pole at {Tg - C2:.1f} °C (Tg − C2)",
-        temperatures, frequencies,
-    )
-
-
 def _bt_drop(temp_sweep_data, Tg):
     """
     The shift figure's points of a temperature-domain Booij-Thoone
     transform, and what it dropped (None if nothing).
 
     The points are (temperatures, a_T) at each distinct kept temperature,
-    ascending. The drop is a dict shaped as _wlf_drop's, whose cutoffs are
+    ascending. The drop is a dict shaped as _drop_report's, whose cutoffs are
     the last kept temperature on each side rows were dropped, and the master
     curve frequency of that row: its source frequency (1.0 without a
     Frequency column) times its a_T.
@@ -518,8 +440,7 @@ def _table_drop(temp_sweep_data, shiftData):
     What a shift-factor file dropped from a temperature sweep for lying
     more than SHIFT_TABLE_EDGE_TOLERANCE past its temperature range, or
     None if nothing. Shaped as _bt_drop's, with its cutoffs at the last
-    kept rows (_last_kept_cutoffs). Rows the 15-decade guard drops are not
-    counted.
+    kept rows (_last_kept_cutoffs).
     """
     df = temp_sweep_data.sort_values('Temperature')
     T = df['Temperature'].to_numpy(dtype=float)
@@ -589,7 +510,7 @@ def _view_drop(freq_sweep_data, shiftData):
 def _drop_report(label, n_dropped, n_rows, phrases, reason, temperatures,
                  frequencies):
     """
-    The dict _wlf_drop, _bt_drop and _table_drop return: the user-facing
+    The dict _bt_drop and _table_drop return: the user-facing
     'warning', led by label and closed by the reason clause, and figure
     'notice', both naming each side's cut phrase, joined with "and", and
     the cutoffs as given.

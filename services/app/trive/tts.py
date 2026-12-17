@@ -3,9 +3,10 @@ Time-temperature superposition applied to a data frame: collapsing a
 temperature sweep onto a frequency master curve, and scattering a master curve
 back across a temperature axis.
 
-`shift` and `booij_thoone` supply a_T(T); this module decides which rows survive it, how an
-uploaded shift table is interpolated, and — for the reverse direction, which is
-visualization only — what to fall back to when no usable model exists.
+`booij_thoone` or an uploaded shift-factor file supplies a_T(T); this module
+decides which rows survive it, how an uploaded shift table is interpolated
+and, for the reverse direction, which is visualization only, how the table is
+inverted.
 """
 
 import numpy as np
@@ -13,17 +14,10 @@ import pandas as pd
 from scipy.interpolate import interp1d
 
 from .booij_thoone import booij_thoone_log10_shift, booij_thoone_window
-from .shift import (hybrid_shift, inverse_hybrid_shift, inverse_wlf_shift,
-                    wlf_log10_shift, wlf_shift)
 
 
-# Drop master-curve rows whose |log10(a_T)| exceeds this (every model but
-# 'BT', which keeps its own window instead); near the WLF
-# singularity (T → T_ref − C2) shift factors blow up and overflow the Prony fit.
-MAX_ABS_LOG10_SHIFT = 15.0
-
-# Reference frequency / temperature for the frequency-domain visualization's
-# inverse-WLF scatter; arbitrary but stable so the temperature axis stays
+# Reference frequency for the frequency-domain visualization's temperature
+# view; arbitrary but stable so the temperature axis stays
 # comparable across uploads. In the upload's own frequency units, which are
 # not inspected and are taken as rad/s.
 VIS_REF_FREQUENCY = 1.0
@@ -40,18 +34,6 @@ BT_FREQUENCY_DOMAIN_MESSAGE = (
     "frequency-domain master curve has no temperatures to derive it from. "
     "Use a shift-factor file instead."
 )
-
-
-def wlf_window(T, T_ref, C1, C2):
-    """
-    The rows a WLF transform keeps: those above the pole T_ref - C2 whose
-    |log10 a_T| is at most MAX_ABS_LOG10_SHIFT. Never raises, so the rows
-    near the pole can be dropped instead of failing the whole upload.
-    """
-    T = np.asarray(T, dtype=float)
-    with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
-        log_a_T = wlf_log10_shift(T, T_ref, C1, C2)
-        return (T > T_ref - C2) & (np.abs(log_a_T) <= MAX_ABS_LOG10_SHIFT)
 
 
 def shift_table_curve(shiftData):
@@ -95,8 +77,7 @@ def shift_table_shift(shiftData, T):
 
 
 def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
-                                    Tg=None, TC=None, C1=None, C2=None, Ea=None,
-                                    shiftData=None):
+                                    Tg=None, shiftData=None):
     """
     Convert temperature-sweep viscoelastic data to frequency-sweep data via TTS.
 
@@ -104,9 +85,8 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     reference temperature with shifted frequencies (Frequency * a_T). Rows are
     sorted by Temperature ascending before the shift is applied.
 
-    The reference temperature is selected from shift_model: 'WLF' uses Tg
-    (glass transition); 'hybrid' uses TC (WLF/Arrhenius crossover); 'BT'
-    uses Tg.
+    The reference temperature is Tg for 'BT'; for 'manual' it is the
+    table's own and is not recorded (Temperature is None).
 
     Parameters:
         temp_sweep_data (pd.DataFrame): Input data with columns
@@ -114,24 +94,13 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
             for the per-row measurement frequency. If 'Frequency' is absent,
             a frequency of 1.0 is assigned (a fixed-frequency DMA temperature
             sweep); like every frequency here it is taken as rad/s.
-        shift_model (str): Which shift function to apply. 'WLF' uses
-            wlf_shift on the rows wlf_window keeps; 'hybrid' uses hybrid_shift
-            (Arrhenius at or below TC, WLF above); 'BT' derives a_T from the
-            sweep's own moduli (booij_thoone_log10_shift, referred to Tg) on
-            the rows booij_thoone_window keeps, needs one measurement
-            frequency, and ignores C1, C2, Ea and TC; 'manual' requires
-            shiftData and uses it directly.
-        Tg (float): WLF reference temperature (used when shift_model == 'WLF').
-            Also the reference temperature for 'BT'.
-        TC (float): Hybrid WLF/Arrhenius crossover temperature (used when
-            shift_model == 'hybrid').
-        C1 (float): WLF equation parameter C1.
-        C2 (float): WLF equation parameter C2.
-        Ea (float): Arrhenius activation energy in kJ/mol; used only when
-            shift_model == 'hybrid'.
+        shift_model (str): 'BT' derives a_T from the sweep's own moduli
+            (booij_thoone_log10_shift, referred to Tg) on the rows
+            booij_thoone_window keeps and needs one measurement frequency;
+            'manual' requires shiftData and uses it directly.
+        Tg (float): The reference temperature for 'BT'.
         shiftData: Optional precomputed shift factors. When falsy (None,
-            empty, etc.), shift factors are computed from shift_model with
-            the supplied parameters. When truthy, must be convertible to a
+            empty, etc.), shift factors come from shift_model. When truthy, must be convertible to a
             DataFrame with an 'a_T' column. If it also has a 'Temperature'
             column (as upload_init(..., 'shift') produces), a_T is interpolated
             in log10 space onto the data temperatures, so the shift file need
@@ -145,19 +114,17 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     Returns:
         pd.DataFrame: Frequency-sweep data at T_ref with columns
         ['Frequency', 'Temperature', "E'", "E''"], sorted by Frequency with a
-        fresh 0..N-1 index. Input temp_sweep_data is not mutated. Rows whose
-        |log10(a_T)| exceeds MAX_ABS_LOG10_SHIFT are dropped (WLF-singularity
-        guard), and under WLF so is every row at or below the pole
-        Tg - C2 (see wlf_window), so the result may be shorter than the input.
-        'BT' skips that guard: it drops the rows outside booij_thoone_window
-        and any with a non-finite a_T. A shift table with temperatures also
-        drops the rows more than SHIFT_TABLE_EDGE_TOLERANCE past its range.
+        fresh 0..N-1 index. Input temp_sweep_data is not mutated. Rows
+        without a finite, positive a_T are dropped, so the result may be
+        shorter than the input; 'BT' also drops the rows outside
+        booij_thoone_window, and a shift table with temperatures the rows
+        more than SHIFT_TABLE_EDGE_TOLERANCE past its range.
 
     Raises:
         ValueError: If shift_model is 'manual' without shiftData, if a
             shift table has fewer than two usable temperatures or shares no
-            temperature range with the sweep, or if no rows
-            fall within the valid shift-factor window (|log10 a_T| bound).
+            temperature range with the sweep, or if no row has a finite,
+            positive a_T.
             For 'BT' also: Tg missing, a Frequency column that varies, the
             loss at Tg below BT_MIN_TAN_DELTA, or any error from
             booij_thoone_log10_shift.
@@ -174,7 +141,7 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
             # Interpolate a_T onto the data temperatures (in log10 space, since
             # shift factors span many decades) so the shift and data files need
             # not share a row count or grid; rows too far past the file's
-            # range are dropped before the window guard below.
+            # range are dropped.
             log_a_T, in_range = shift_table_shift(shiftData, T)
             if not np.any(in_range):
                 raise ValueError(
@@ -184,7 +151,8 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
                     "the sweep's temperatures."
                 )
             df, T = df.iloc[in_range], T[in_range]
-            a_T = np.power(10.0, log_a_T[in_range])
+            with np.errstate(over='ignore'):
+                a_T = np.power(10.0, log_a_T[in_range])
         else:
             # Legacy positional form: a_T aligns row-for-row with the sorted data.
             a_T = a_T_df['a_T'].to_numpy()
@@ -194,14 +162,6 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
                     "Include a Temperature column in the shift file to interpolate, "
                     "or match the row counts."
                 )
-    elif shift_model == 'WLF':
-        # Rows outside wlf_window get an infinite a_T, which the window check
-        # below drops along with any other out-of-window row.
-        in_window = wlf_window(T, Tg, C1, C2)
-        a_T = np.full(len(T), np.inf)
-        a_T[in_window] = wlf_shift(T[in_window], Tg, C1, C2)
-    elif shift_model == 'hybrid':
-        a_T = hybrid_shift(T, TC, C1, C2, Ea)
     elif shift_model == 'BT':
         if Tg is None:
             raise ValueError(
@@ -231,33 +191,25 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     elif shift_model == 'manual':
         raise ValueError(
             "Manual shift model selected but no shift-factor file was provided. "
-            "Upload a shift-factor file or pick 'WLF' or 'hybrid'."
+            "Upload a shift-factor file."
         )
     else:
         assert False, (
-            f"Unknown shift_model: {shift_model!r}; expected 'WLF', 'hybrid', "
-            "'BT', or 'manual'. The route must restrict shift_model to this set."
+            f"Unknown shift_model: {shift_model!r}; expected 'BT' or "
+            "'manual'. The route must restrict shift_model to this set."
         )
 
-    T_ref = {'WLF': Tg, 'hybrid': TC, 'BT': Tg}.get(shift_model)  # None for 'manual'
+    T_ref = Tg if shift_model == 'BT' else None  # None for a table
 
-    if shift_model == 'BT' and not shiftData:
-        # BT's own window has dropped the low-loss rows; the 15-decade guard's
-        # verdict would depend on T_ref, so only finite a_T is required here.
+    with np.errstate(invalid='ignore'):
         keep = np.isfinite(a_T) & (a_T > 0)
-        if not np.any(keep):
+    if not np.any(keep):
+        if shift_model == 'BT' and not shiftData:
             raise ValueError(
                 "No data rows have a usable Booij–Thoone shift factor.")
-    else:
-        # Drop rows outside the valid shift window (see MAX_ABS_LOG10_SHIFT).
-        with np.errstate(divide='ignore', invalid='ignore'):
-            keep = np.abs(np.log10(a_T)) <= MAX_ABS_LOG10_SHIFT
-    if not np.any(keep):
         raise ValueError(
-            "No data rows fall within the valid shift-factor window "
-            f"(|log10 a_T| ≤ {MAX_ABS_LOG10_SHIFT:g}). The temperature range likely "
-            "sits too close to the WLF T_ref − C2 singularity; narrow the range, "
-            "adjust Tg/C2, use the hybrid model, or provide manual shift factors."
+            "No data rows have a usable shift factor (a finite, positive "
+            "a_T)."
         )
     if not np.all(keep):
         df = df.iloc[keep]
@@ -268,97 +220,6 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     canonical = ['Frequency', 'Temperature', "E'", "E''"]
     extras = [c for c in df.columns if c not in canonical]
     return out[canonical + extras].sort_values('Frequency').reset_index(drop=True)
-
-
-def tts_frequency_to_temperature(
-        freq_sweep_data: pd.DataFrame,
-        omega_ref: float,
-        T_ref: float,
-        C1: float,
-        C2: float,
-) -> pd.DataFrame:
-    """
-    Convert frequency-sweep viscoelastic data to temperature-sweep data via TTS.
-
-    For each row computes a_T = Frequency / omega_ref and inverts the WLF
-    equation about T_ref to find the temperature that would produce that shift
-    factor. The returned DataFrame is at the reference frequency omega_ref.
-
-    Parameters:
-        freq_sweep_data (pd.DataFrame): Input data with columns
-            ['Frequency', "E'", "E''"].
-        omega_ref (float): Reference frequency for shifting.
-        T_ref (float): WLF reference temperature.
-        C1 (float): WLF parameter C1.
-        C2 (float): WLF parameter C2.
-
-    Returns:
-        pd.DataFrame: Temperature-sweep data at omega_ref with columns
-        ['Frequency', 'Temperature', "E'", "E''"], sorted by Temperature with a
-        fresh 0..N-1 index. Input freq_sweep_data is not mutated.
-
-    Raises:
-        ValueError: If the inverse-WLF computation hits a singularity.
-    """
-    omega = freq_sweep_data['Frequency'].to_numpy()
-    a_T = omega / omega_ref
-    shifted_T = inverse_wlf_shift(a_T, T_ref, C1, C2)
-
-    return pd.DataFrame({
-        'Frequency': np.full(len(omega), omega_ref),
-        'Temperature': shifted_T,
-        "E'": freq_sweep_data["E'"].to_numpy(),
-        "E''": freq_sweep_data["E''"].to_numpy(),
-    }).sort_values('Temperature').reset_index(drop=True)
-
-
-def tts_frequency_to_temperature_hybrid(
-        freq_sweep_data: pd.DataFrame,
-        omega_ref: float,
-        TC: float,
-        C1: float,
-        C2: float,
-        Ea: float,
-) -> pd.DataFrame:
-    """
-    Convert frequency-sweep viscoelastic data to temperature-sweep data via
-    inverse hybrid TTS.
-
-    The hybrid analog of tts_frequency_to_temperature: for each row computes
-    a_T = Frequency / omega_ref and inverts the hybrid Arrhenius/WLF model
-    about TC (inverse_hybrid_shift) to find the temperature that would
-    produce that shift factor. The returned DataFrame is at the reference
-    frequency omega_ref.
-
-    Parameters:
-        freq_sweep_data (pd.DataFrame): Input data with columns
-            ['Frequency', "E'", "E''"].
-        omega_ref (float): Reference frequency for shifting.
-        TC (float): WLF/Arrhenius crossover temperature in °C.
-        C1 (float): WLF parameter C1.
-        C2 (float): WLF parameter C2.
-        Ea (float): Arrhenius activation energy in kJ/mol.
-
-    Returns:
-        pd.DataFrame: Temperature-sweep data at omega_ref with columns
-        ['Frequency', 'Temperature', "E'", "E''"], sorted by Temperature with a
-        fresh 0..N-1 index. Input freq_sweep_data is not mutated.
-
-    Raises:
-        ValueError: If the inverse-hybrid computation hits a singularity or a
-            frequency lies beyond the model's WLF horizon (see
-            inverse_hybrid_shift).
-    """
-    omega = freq_sweep_data['Frequency'].to_numpy()
-    a_T = omega / omega_ref
-    shifted_T = inverse_hybrid_shift(a_T, TC, C1, C2, Ea)
-
-    return pd.DataFrame({
-        'Frequency': np.full(len(omega), omega_ref),
-        'Temperature': shifted_T,
-        "E'": freq_sweep_data["E'"].to_numpy(),
-        "E''": freq_sweep_data["E''"].to_numpy(),
-    }).sort_values('Temperature').reset_index(drop=True)
 
 
 def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
@@ -397,8 +258,8 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
         ValueError, KeyError, AssertionError: If the shift table lacks the
             required columns, has fewer than 2 usable temperatures or no a_T
             trend, or no point lies within its a_T range.
-            Callers treat any of these as "not usable" and fall back to a
-            default view.
+            tts_frequency_to_temperature_V2 reports any of these as a
+            ValueError.
     """
     tbl = pd.DataFrame(shiftData)
     assert 'a_T' in tbl.columns and 'Temperature' in tbl.columns, (
@@ -411,11 +272,6 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
     # by T and read the monotonic trend from the two ENDS of the table (cheap,
     # rather than scanning every row). A flat table has no invertible trend.
     # No model is fit and no table rows are dropped.
-    # TODO: the robust long-term fix for noisy shift tables is to FIT a monotone
-    # shift-factor model (reuse fit_wlf_coefficients / fit_hybrid_coefficients,
-    # or a monotone spline) and invert that, and to expose that fit as a GUI
-    # option — the frequency→temperature analog of the /fit-shift flow. That
-    # would replace both this direct inversion and the universal-WLF fallback.
     if log_a[0] == log_a[-1]:
         raise ValueError("shift-table a_T does not vary across its temperature range.")
 
@@ -444,52 +300,26 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
 
 
 def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, *,
-                                    Tg=None, TC=None, C1=None, C2=None, Ea=None,
-                                    shiftData=None,
+                                    Tg=None, shiftData=None,
                                     omega_ref: float = VIS_REF_FREQUENCY) -> pd.DataFrame:
     """
     Convert a frequency master curve to a temperature sweep via inverse TTS.
 
     Mirror image of tts_temperature_to_frequency_V2, used to build the
-    temperature-axis visualization for a frequency-domain upload. Selection of
-    the inverse-shift model (shiftData wins, matching the forward V2):
-
-        1. manual — shiftData present → invert the shift table
-           (_freq_to_temp_via_shift_table).
-        2. WLF    — shift_model == 'WLF' with Tg, C1, C2 all supplied →
-           analytic inverse WLF (tts_frequency_to_temperature / inverse_wlf_shift).
-        3. hybrid — shift_model == 'hybrid' with TC, C1, C2, Ea all supplied →
-           analytic inverse hybrid (tts_frequency_to_temperature_hybrid /
-           inverse_hybrid_shift).
-
-    Anything else raises. This used to degrade silently to a universal-WLF
-    view (the pre-V2 hardcoded behavior) because the conversion is
-    visualization-only and there was no way to warn without failing the whole
-    /extract/ response; that left users looking at curves synthesized from
-    constants they never chose, with no signal. Unusable inputs are the
-    user's to fix, so they now surface as the route's normal 400-with-message:
-
-        - WLF or hybrid with an incomplete parameter set names what is
-          missing — the anchor (Tg or TC) is required in this domain, it
-          cannot be estimated from a master curve,
-        - a WLF/hybrid singularity, a frequency beyond the hybrid's WLF
-          horizon, or an uninvertible shift table propagates instead of
-          being papered over.
+    temperature-axis visualization for a frequency-domain upload. The only
+    source of the view is a shift-factor table (shiftData), inverted by
+    _freq_to_temp_via_shift_table; anything else raises, as the route's
+    normal 400-with-message, rather than drawing a view from values the user
+    never chose.
 
     Parameters:
         freq_sweep_data (pd.DataFrame): Master curve with columns
             ['Frequency', "E'", "E''"].
-        shift_model (str): 'WLF', 'hybrid', or 'manual'; 'BT' without
-            shiftData raises (BT_FREQUENCY_DOMAIN_MESSAGE).
-        Tg (float): WLF reference temperature (used when shift_model == 'WLF').
-        TC (float): WLF/Arrhenius crossover temperature (used when
-            shift_model == 'hybrid').
-        C1 (float): WLF parameter C1 (used for 'WLF' and 'hybrid').
-        C2 (float): WLF parameter C2 (used for 'WLF' and 'hybrid').
-        Ea (float): Arrhenius activation energy in kJ/mol (used when
-            shift_model == 'hybrid').
+        shift_model (str): 'manual' or 'BT'. Without shiftData, 'manual'
+            raises (no file) and 'BT' raises BT_FREQUENCY_DOMAIN_MESSAGE.
+        Tg (float): Accepted for symmetry with the forward V2; not used.
         shiftData: Optional shift-factor table {'Temperature': ..., 'a_T': ...};
-            when usable it takes priority (manual path).
+            when present it is inverted whatever shift_model is.
         omega_ref (float): Reference (physical) frequency; a_T == 1 there.
 
     Returns:
@@ -498,10 +328,9 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
         Master-curve points beyond a shift table's a_T range are left out.
 
     Raises:
-        ValueError: If the shift table cannot be inverted, shift_model is
-            'BT' without a table, WLF or hybrid parameters are incomplete,
-            or the inverse WLF/hybrid hits a singularity or the hybrid's WLF
-            horizon.
+        ValueError: If the shift table cannot be inverted, or shift_model is
+            'manual' or 'BT' without a table.
+        AssertionError: For any other shift_model without a table.
     """
     if shiftData:
         try:
@@ -509,40 +338,18 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
         except (ValueError, KeyError, AssertionError) as exc:
             raise ValueError(
                 "The uploaded shift-factor table could not be inverted to build "
-                f"the temperature view ({exc}). Clean or replace the shift file, "
-                "or switch to the WLF model."
+                f"the temperature view ({exc}). Clean or replace the "
+                "shift-factor file."
             ) from exc
     if shift_model == 'manual':
         # Mirrors the forward transform's contract (which also raises here).
         raise ValueError(
             "Manual shift model selected but no shift-factor file was provided. "
-            "Upload a shift-factor file or pick 'WLF'."
+            "Upload a shift-factor file."
         )
     if shift_model == 'BT':
         raise ValueError(BT_FREQUENCY_DOMAIN_MESSAGE)
-    if shift_model == 'hybrid':
-        missing = [name for name, val in
-                   (('Tc', TC), ('C1', C1), ('C2', C2), ('Ea', Ea))
-                   if val is None]
-        if missing:
-            raise ValueError(
-                f"Hybrid needs {', '.join(missing)} to build the temperature "
-                "view for frequency-domain data. Tc cannot be estimated from "
-                "a master curve — enter it directly."
-            )
-        return tts_frequency_to_temperature_hybrid(
-            freq_sweep_data, omega_ref, TC, C1, C2, Ea)
-    if shift_model == 'WLF':
-        missing = [name for name, val in
-                   (('Tg', Tg), ('C1', C1), ('C2', C2)) if val is None]
-        if missing:
-            raise ValueError(
-                f"WLF needs {', '.join(missing)} to build the temperature view "
-                "for frequency-domain data. Tg cannot be estimated from a "
-                "master curve — enter it directly."
-            )
-        return tts_frequency_to_temperature(freq_sweep_data, omega_ref, Tg, C1, C2)
     assert False, (
-        f"Unreachable shift_model {shift_model!r}: update_line_chart's intent "
-        "gate admits only a requested transform here."
+        f"Unknown shift_model {shift_model!r}; expected 'BT' or 'manual'. "
+        "The route must restrict shift_model to this set."
     )

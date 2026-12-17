@@ -16,8 +16,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from .prony import compute_complex, compute_relaxation_modulus
-from .shift import hybrid_shift, wlf_log10_shift
-from .tts import MAX_ABS_LOG10_SHIFT
 from .uncertainty import (
     _SIGMA_DISPLAY_CAP, coefficient_bounds, complex_modulus_noise,
     complex_modulus_sigma, relaxation_sigma, sigma_log_coefficients,
@@ -730,160 +728,51 @@ def _build_coef_records(tau_i: np.ndarray, E_i: np.ndarray,
     return records
 
 
-# Rows in the model-only shift table (no measured temperatures to anchor to,
-# so the dense evaluation grid is thinned to a CSV-friendly size).
-_SHIFT_TABLE_MAX_ROWS = 50
-
-
-def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
-                        data_T_range, chi2_reduced, bt_points=None) -> tuple:
+def _build_shift_figure(shiftData, Tg, bt_points=None) -> tuple:
     """
     Build the shift-factor figure (a_T vs Temperature, log-y) and its table.
 
     Draws the uploaded shift factors as markers ("Experiment") when a shift
-    file is present, and the WLF or hybrid model as a dashed curve when its
-    parameters are complete — either alone is enough for a figure. The curve
-    is evaluated on a dense grid spanning the union of the shift file's and
-    the viscoelastic data's temperature ranges, and masked to the same
-    |log10 a_T| <= MAX_ABS_LOG10_SHIFT window the transform applies, so a
-    nearby WLF pole shows as a gap instead of distorting the axis (or, for
-    hybrid, raising — see below).
+    file with temperatures is present, or a Booij-Thoone transform's a_T
+    when bt_points is given.
 
     Parameters:
         shiftData: Optional {'Temperature': ..., 'a_T': ...} mapping from
             upload_init(..., 'shift'); falsy for none.
-        shift_model (str): 'WLF', 'hybrid', 'BT', 'manual', or 'none'/None.
-            Only 'WLF' and 'hybrid' can draw a model curve.
-        Tg, TC, C1, C2, Ea: Shift-model parameters; the curve is skipped
-            unless its model's full set is present (Tg/C1/C2 for WLF,
-            TC/C1/C2/Ea for hybrid).
-        a_T_ref (float): Vertical offset for the model curve — the data's
-            shift factor at the model's anchor, co-fitted by
-            fit_wlf_coefficients (at Tg) or fit_hybrid_coefficients (at TC).
-            None falls back to 1.0, which is right when no shift file was
-            fitted (the model is then its own reference) and wrong for a file
-            referenced anywhere else.
-        data_T_range (tuple): (min, max) temperature of the viscoelastic
-            data, or None when no temperature axis exists.
-        chi2_reduced (float): Fit-time reduced chi-squared to stamp on the
-            figure, or None for no stamp. Passed through from the client
-            because only the fit (in /fit-shift/) knows how many parameters
-            were free; recomputing here would use a different dof convention.
+        Tg (float): The Booij-Thoone reference temperature; used only with
+            bt_points.
         bt_points (tuple): (temperatures, a_T) of a Booij-Thoone transform,
             one per distinct kept temperature, ascending; see
             _build_bt_shift_figure, which then draws the figure instead.
 
     Returns:
-        tuple: (fig, records) — the figure (empty go.Figure() when neither
-        markers nor curve are drawable, matching the other conditional
-        figures) and the table rows behind it: the shift file's own
-        {'Temperature', 'a_T'} when it is present and no curve is drawn, at
-        the measured temperatures ({'Temperature', 'a_T (measured)',
-        'a_T (model)'}) when both are, else the masked model grid thinned to
-        _SHIFT_TABLE_MAX_ROWS rows of {'Temperature', 'a_T (model)'}. All
-        values are Python floats (the route serializes with stdlib json,
-        which rejects numpy scalars); 'a_T (model)' is None where the model
-        is absent or outside the valid window.
+        tuple: (fig, records) — the figure (empty go.Figure() when nothing
+        is drawable, matching the other conditional figures) and the table
+        rows behind it, the shift file's own {'Temperature', 'a_T'} as
+        Python floats (the route serializes with stdlib json, which rejects
+        numpy scalars).
     """
     T_meas = a_meas = None
     if shiftData:
         shift_df = pd.DataFrame(shiftData)
         # The legacy positional shift form has no Temperature column; without
-        # one there is nowhere on the T axis to put the markers, so only the
-        # model curve (if any) is drawn. The temperature branch synthesizes
-        # the pairing before calling, so its positional markers still appear.
+        # one there is nowhere on the T axis to put the markers. The
+        # temperature branch synthesizes the pairing before calling, so its
+        # positional markers still appear.
         if 'Temperature' in shift_df.columns:
             T_meas = shift_df['Temperature'].to_numpy(dtype=float)
             a_meas = shift_df['a_T'].to_numpy(dtype=float)
     if bt_points is not None:
         return _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg)
-
-    curve_ready = (
-        (shift_model == 'WLF'
-         and Tg is not None and C1 is not None and C2 is not None)
-        or (shift_model == 'hybrid'
-            and TC is not None and C1 is not None and C2 is not None
-            and Ea is not None)
-    )
-
-    def eval_log10(T_arr):
-        """log10(a_T) of the model at T_arr; non-finite/out-of-window -> nan."""
-        if shift_model == 'WLF':
-            with np.errstate(divide='ignore', invalid='ignore'):
-                log10_a = wlf_log10_shift(
-                    T_arr, Tg, C1, C2,
-                    a_T_ref if a_T_ref is not None else 1.0,
-                )
-        else:
-            # hybrid_shift raises ValueError at a hand-entered pole (fitted
-            # parameters cannot reach one: C2 is floored at 1 and its WLF
-            # branch only sees T > TC). No curve is better than a 500.
-            try:
-                log10_a = np.log10(hybrid_shift(
-                    T_arr, TC, C1, C2, Ea,
-                    a_T_ref if a_T_ref is not None else 1.0, True,
-                ))
-            except ValueError:
-                return np.full_like(T_arr, np.nan)
-        return np.where(
-            np.isfinite(log10_a) & (np.abs(log10_a) <= MAX_ABS_LOG10_SHIFT),
-            log10_a, np.nan,
-        )
-
-    frames = []
-    if T_meas is not None:
-        frames.append(pd.DataFrame({
-            'Temperature': T_meas, 'a_T': a_meas, 'Type': 'Experiment',
-        }))
-    model_label = f"{shift_model} fit"
-    grid_log10 = None
-    if curve_ready:
-        spans = [(float(np.min(T_meas)), float(np.max(T_meas)))] \
-            if T_meas is not None else []
-        if data_T_range is not None:
-            spans.append((float(data_T_range[0]), float(data_T_range[1])))
-        if spans:
-            grid = np.linspace(min(lo for lo, _ in spans),
-                               max(hi for _, hi in spans), 200)
-            grid_log10 = eval_log10(grid)
-            keep = np.isfinite(grid_log10)
-            if np.any(keep):
-                frames.append(pd.DataFrame({
-                    'Temperature': grid[keep],
-                    'a_T': 10.0 ** grid_log10[keep],
-                    'Type': model_label,
-                }))
-            else:
-                grid_log10 = None
-
-    if not frames:
+    if T_meas is None:
         return go.Figure(), []
 
-    fig = _plot_shift_frames(
-        frames, line_dash='Type',
-        line_dash_map={'Experiment': 'solid', model_label: 'dash'},
-    )
+    fig = _plot_shift_frames([pd.DataFrame({
+        'Temperature': T_meas, 'a_T': a_meas, 'Type': 'Experiment',
+    })])
     fig.update_traces(mode='markers', selector=dict(name='Experiment'))
-    if chi2_reduced is not None:
-        _stamp_notice((fig,), f"misfit (χ²/ν) = {chi2_reduced:.3g} | lower is better")
-
-    if T_meas is not None and not curve_ready:
-        records = [{'Temperature': float(t), 'a_T': float(a)}
-                   for t, a in zip(T_meas, a_meas)]
-    elif T_meas is not None:
-        model_at_meas = eval_log10(T_meas)
-        records = [
-            {'Temperature': float(t), 'a_T (measured)': float(m),
-             'a_T (model)': None if np.isnan(v) else float(10.0 ** v)}
-            for t, m, v in zip(T_meas, a_meas, model_at_meas)
-        ]
-    else:
-        keep = np.isfinite(grid_log10)
-        step = max(1, int(np.ceil(np.count_nonzero(keep) / _SHIFT_TABLE_MAX_ROWS)))
-        records = [
-            {'Temperature': float(t), 'a_T (model)': float(10.0 ** v)}
-            for t, v in zip(grid[keep][::step], grid_log10[keep][::step])
-        ]
+    records = [{'Temperature': float(t), 'a_T': float(a)}
+               for t, a in zip(T_meas, a_meas)]
     return fig, records
 
 
@@ -942,8 +831,7 @@ def _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg):
     (T_meas, a_meas), shown for comparison only, is drawn as its own
     markers, and BT's markers are multiplied for display by the table's
     a_T at Tg so both share one reference; when the table does not reach
-    Tg, BT is drawn unscaled with a notice. The echoed a_T_ref and
-    chi2_reduced belong to the WLF/hybrid fits and are not used.
+    Tg, BT is drawn unscaled with a notice.
     """
     T_bt = np.asarray(bt_points[0], dtype=float)
     a_bt = np.asarray(bt_points[1], dtype=float)

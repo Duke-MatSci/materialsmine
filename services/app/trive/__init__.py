@@ -26,14 +26,12 @@ bottom-up:
                  to the spectrum, the complex moduli and E(t), and the
                  measurement noise a prediction band adds to the moduli
 
-    shift        WLF / Arrhenius / hybrid shift factors and their inverses
-    calibration  the reverse direction — fitting C1/C2/Ea to measured shift
-                 data, searching for a hybrid TC when none is given, and the
-                 Tg and TC estimates from a temperature sweep's peaks
+    calibration  the Tg estimate from a temperature sweep's tan δ peak
     booij_thoone shift factors from a temperature sweep's own moduli
                  (Booij & Thoone 1982), and the rows whose loss is high
                  enough to refer to
-    tts          applying a shift model to a data frame, both directions
+    tts          applying Booij–Thoone or a shift-factor file to a data
+                 frame, both directions
 
     figures      plotly figures, their captions, the uncertainty ribbons and
                  error bars, plot-trace thinning, the
@@ -61,12 +59,8 @@ from .booij_thoone import (  # noqa: E402
 )
 from .calibration import (  # noqa: E402
     argmax_peak,
-    estimate_tc,
     estimate_tg,
-    fit_hybrid_coefficients,
-    fit_wlf_coefficients,
     peak_edge_warning,
-    search_hybrid_tc,
 )
 from .chart import (  # noqa: E402
     EXPECTED_DOMAIN_COLUMNS,
@@ -90,23 +84,10 @@ from .reduction import (  # noqa: E402
     prony_rank_limit,
     prony_resolution,
 )
-from .shift import (  # noqa: E402
-    UNIVERSAL_EA,
-    UNIVERSAL_WLF_C1,
-    UNIVERSAL_WLF_C2,
-    hybrid_shift,
-    inverse_hybrid_shift,
-    inverse_wlf_shift,
-    wlf_log10_shift,
-    wlf_shift,
-)
 from .tts import (  # noqa: E402
     BT_FREQUENCY_DOMAIN_MESSAGE,
-    MAX_ABS_LOG10_SHIFT,
     VIS_REF_FREQUENCY,
-    tts_frequency_to_temperature,
     tts_frequency_to_temperature_V2,
-    tts_frequency_to_temperature_hybrid,
     tts_temperature_to_frequency_V2,
 )
 
@@ -114,28 +95,18 @@ __all__ = [
     'BT_FREQUENCY_DOMAIN_MESSAGE',
     'BT_MIN_TAN_DELTA',
     'EXPECTED_DOMAIN_COLUMNS',
-    'MAX_ABS_LOG10_SHIFT',
     'PRONY_TERMS_MAX',
     'PRONY_TERMS_MIN',
     'PRONY_TERMS_PER_DECADE',
     'RELATIVE_ERROR_DEFAULT',
     'SMOOTHNESS_DEFAULT',
-    'UNIVERSAL_EA',
-    'UNIVERSAL_WLF_C1',
-    'UNIVERSAL_WLF_C2',
     'VIS_REF_FREQUENCY',
     'argmax_peak',
     'booij_thoone_log10_shift',
     'booij_thoone_window',
     'compute_complex',
     'compute_relaxation_modulus',
-    'estimate_tc',
     'estimate_tg',
-    'fit_hybrid_coefficients',
-    'fit_wlf_coefficients',
-    'hybrid_shift',
-    'inverse_hybrid_shift',
-    'inverse_wlf_shift',
     'peak_edge_warning',
     'prony_basis',
     'prony_noise_ceiling',
@@ -143,13 +114,8 @@ __all__ = [
     'prony_resolution',
     'prony_relaxation_space',
     'prony_terms_for_span',
-    'search_hybrid_tc',
     'smooth_prony_fit',
-    'tts_frequency_to_temperature',
     'tts_frequency_to_temperature_V2',
-    'tts_frequency_to_temperature_hybrid',
     'tts_temperature_to_frequency_V2',
     'update_line_chart',
-    'wlf_log10_shift',
-    'wlf_shift',
 ]
