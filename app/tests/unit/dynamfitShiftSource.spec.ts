@@ -9,6 +9,7 @@ import {
   defaultShiftSource,
   shiftSourceForDomain,
   buildShiftTransformFields,
+  blankTabNote,
 } from '@/composables/useDynamfitShiftSource';
 
 describe('shiftSourcesFor', () => {
@@ -174,6 +175,139 @@ describe('buildShiftTransformFields — shift-factor file', () => {
             shiftFile: noFile,
           })
         ).toEqual({ transform_method: 'none' });
+      }
+    }
+  });
+});
+
+describe('blankTabNote', () => {
+  // The tab that shows the other domain's response: frequency for a
+  // temperature sweep, temperature for a master curve.
+  const crossTab = (domain: 'temperature' | 'frequency') =>
+    domain === 'temperature'
+      ? ('frequency' as const)
+      : ('temperature' as const);
+  const domains = ['temperature', 'frequency'] as const;
+  const methods = ['none', 'BT', 'manual'] as const;
+  const files = ['', 'curve_shiftfactors.tsv'];
+  const tabsFor = (domain: 'temperature' | 'frequency') =>
+    [crossTab(domain), 'shift'] as const;
+  const note = (
+    domain: 'temperature' | 'frequency',
+    tab: 'temperature' | 'frequency' | 'shift',
+    transformMethod: 'none' | 'BT' | 'manual',
+    shiftFile: string
+  ) =>
+    blankTabNote({ domain, tab, transformMethod, shiftFile, built: false });
+
+  it('asks a temperature sweep to tick ω-T while it is unticked', () => {
+    for (const tab of tabsFor('temperature')) {
+      for (const shiftFile of files) {
+        expect(note('temperature', tab, 'none', shiftFile)).toContain(
+          'ω-T Transformation'
+        );
+      }
+    }
+  });
+
+  it('asks a master curve to tick ω-T and upload a shift-factor file', () => {
+    for (const tab of tabsFor('frequency')) {
+      const text = note('frequency', tab, 'none', '');
+      expect(text).toContain('ω-T Transformation');
+      expect(text).toContain('shift-factor file');
+      expect(text).not.toContain('Booij–Thoone');
+    }
+  });
+
+  it('asks a master curve to tick ω-T even with a file loaded', () => {
+    for (const tab of tabsFor('frequency')) {
+      const text = note('frequency', tab, 'none', 'curve_shiftfactors.tsv');
+      expect(text).toContain('ω-T Transformation');
+      expect(text).not.toContain('Booij–Thoone');
+    }
+  });
+
+  it('asks a temperature sweep for a file or Booij–Thoone', () => {
+    for (const tab of tabsFor('temperature')) {
+      const text = note('temperature', tab, 'manual', '');
+      expect(text).toContain('shift-factor file');
+      expect(text).toContain('Booij–Thoone');
+      expect(text).not.toContain('ω-T Transformation');
+    }
+  });
+
+  it('asks a master curve for a file and never Booij–Thoone', () => {
+    for (const tab of tabsFor('frequency')) {
+      const text = note('frequency', tab, 'manual', '');
+      expect(text).toContain('shift-factor file');
+      expect(text).not.toContain('Booij–Thoone');
+      expect(text).not.toContain('ω-T Transformation');
+    }
+  });
+
+  it('asks for Update once ω-T is ticked with a source that can run', () => {
+    const ready = [
+      ['temperature', 'BT', ''],
+      ['temperature', 'BT', 'sweep_shiftfactors.tsv'],
+      ['temperature', 'manual', 'sweep_shiftfactors.tsv'],
+      ['frequency', 'manual', 'curve_shiftfactors.tsv'],
+    ] as const;
+    for (const [domain, method, shiftFile] of ready) {
+      for (const tab of tabsFor(domain)) {
+        const text = note(domain, tab, method, shiftFile);
+        expect(text).toContain('Update');
+        expect(text).not.toContain('ω-T Transformation');
+      }
+    }
+  });
+
+  it('never offers Booij–Thoone for a master curve', () => {
+    for (const tab of tabsFor('frequency')) {
+      for (const method of methods) {
+        for (const shiftFile of files) {
+          const text = note('frequency', tab, method, shiftFile);
+          expect(text).toBeTruthy();
+          expect(text).not.toContain('Booij–Thoone');
+        }
+      }
+    }
+  });
+
+  it('names the response or shift factors each blank tab would show', () => {
+    const shows = {
+      temperature: 'frequency response',
+      frequency: 'temperature response',
+    };
+    for (const domain of domains) {
+      for (const method of methods) {
+        for (const shiftFile of files) {
+          expect(note(domain, crossTab(domain), method, shiftFile)).toContain(
+            shows[domain]
+          );
+          expect(note(domain, 'shift', method, shiftFile)).toContain(
+            'shift factors applied'
+          );
+        }
+      }
+    }
+  });
+
+  it('gives no note for a tab whose charts are built', () => {
+    for (const domain of domains) {
+      for (const tab of tabsFor(domain)) {
+        for (const transformMethod of methods) {
+          for (const shiftFile of files) {
+            expect(
+              blankTabNote({
+                domain,
+                tab,
+                transformMethod,
+                shiftFile,
+                built: true,
+              })
+            ).toBeFalsy();
+          }
+        }
       }
     }
   });
