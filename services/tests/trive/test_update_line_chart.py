@@ -1259,6 +1259,275 @@ class TestUpdateLineChartBooijThoone(unittest.TestCase):
                          notices(figure_json(main[7])))
 
 
+class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
+    """
+    A shift-factor table driving the transform. In the temperature domain,
+    sweep rows more than 1 C past the table's temperature range are
+    dropped, reported and marked at the last kept row on each side; in the
+    frequency domain, master-curve points beyond its a_T range leave the
+    temperature view and are reported there.
+    """
+
+    PMMA_SWEEP = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
+    PMMA_TABLE = 'PMMA-R09-shift-factors-148C.csv'
+    PMMA_MASTER = 'PMMA-R09-master-clean-148C.csv'
+    DGEBA_SWEEP = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
+    DGEBA_TABLE = 'dgeba-ipd-wide-bar-170C_shiftfactors.tsv'
+    VEROCYAN_MASTER = 'VeroCyan-80C_mastercurve.tsv'
+    VEROCYAN_TABLE = 'VeroCyan-80C_shiftfactors.tsv'
+    # PMMA's table spans 97.53-169.35 C: 16 of its 75 sweep rows lie more
+    # than 1 C past it, and the last kept rows sit at 97.19 and 170.15 C.
+    N_ROWS, N_DROPPED = 75, 16
+    COLD_KEPT, HOT_KEPT = 97.19, 170.15
+    # PMMA's 45-point master curve keeps 40 points, 122.8 to 167.7 C.
+    N_POINTS, N_LOW = 45, 5
+    # fig1, fig11, fig2, fig3, fig4, fig41 and the shift figure.
+    LINED = (0, 1, 2, 3, 4, 5, 7)
+    _cache = {}
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+            cls.pmma = upload_init(cls.PMMA_SWEEP, 'temperature')
+            cls.pmma_table = upload_init(cls.PMMA_TABLE, 'shift')
+            cls.pmma_master = upload_init(cls.PMMA_MASTER, 'frequency')
+            cls.dgeba = upload_init(cls.DGEBA_SWEEP, 'temperature')
+            cls.dgeba_table = upload_init(cls.DGEBA_TABLE, 'shift')
+            cls.verocyan_master = upload_init(cls.VEROCYAN_MASTER,
+                                              'frequency')
+            cls.verocyan_table = upload_init(cls.VEROCYAN_TABLE, 'shift')
+
+    @staticmethod
+    def _run(data, domain, **kw):
+        return update_line_chart(
+            data, number_of_prony=8, smoothness=0.1, fit_settings=True,
+            domain=domain, **kw)
+
+    @classmethod
+    def _cached(cls, key, data, domain, **kw):
+        if key not in cls._cache:
+            cls._cache[key] = cls._run(data, domain, **kw)
+        return cls._cache[key]
+
+    @classmethod
+    def _pmma(cls):
+        return cls._cached('pmma', cls.pmma, 'temperature',
+                           shift_model='manual', shiftData=cls.pmma_table)
+
+    @classmethod
+    def _pmma_view(cls):
+        return cls._cached('pmma view', cls.pmma_master, 'frequency',
+                           shift_model='manual', shiftData=cls.pmma_table)
+
+    def _sweep_row(self, data, value):
+        """The sweep's temperature nearest value, which it rounds to."""
+        T = np.asarray(data['Temperature'], dtype=float)
+        nearest = float(T[np.argmin(np.abs(T - value))])
+        self.assertAlmostEqual(nearest, value, delta=0.01)
+        return nearest
+
+    @staticmethod
+    def _end_segment_a_T(table, T):
+        """a_T at T past an end of the table, along that end's segment in
+        log10 a_T."""
+        T_tab = np.asarray(table['Temperature'], dtype=float)
+        order = np.argsort(T_tab)
+        T_tab = T_tab[order]
+        log_a = np.log10(np.asarray(table['a_T'], dtype=float)[order])
+        i, j = (0, 1) if T < T_tab[0] else (-2, -1)
+        slope = (log_a[j] - log_a[i]) / (T_tab[j] - T_tab[i])
+        return 10.0 ** (log_a[i] + slope * (T - T_tab[i]))
+
+    @staticmethod
+    def _experiment_x(fig):
+        """x of the first facet's Experiment trace."""
+        j = figure_json(fig)
+        (trace,) = [t for t in j['data'] if t.get('name') == 'Experiment'
+                    and (t.get('xaxis') or 'x') == 'x']
+        return trace_x(trace)
+
+    def _assert_lines(self, fig, expected, **tol):
+        """One line per expected position on every facet, and no other."""
+        j = figure_json(fig)
+        self.assertGreater(len(j['data']), 0)
+        lines = vertical_lines(j)
+        for axis in sorted(facet_axes(j)):
+            with self.subTest(axis=axis):
+                got = sorted(x for a, x in lines if a == axis)
+                self.assertEqual(len(got), len(expected), lines)
+                np.testing.assert_allclose(got, sorted(expected), **tol)
+
+    # --- temperature domain: sweep rows past the table ---
+
+    def test_rows_past_the_table_drop_and_the_rest_fit(self):
+        """PMMA's master curve holds the 59 rows within 1 C of its table,
+        and the fit runs."""
+        result = self._pmma()
+        self.assertEqual(len(self._experiment_x(result[0])),
+                         self.N_ROWS - self.N_DROPPED)
+        self.assertGreater(len(result[6]), 0)
+
+    def test_drop_warning_names_rows_sides_and_the_shift_factor_file(self):
+        """One warning names 16 of 75 rows, below 97.19 and above 170.15 C,
+        and the shift-factor file's temperature range as the reason."""
+        warnings = self._pmma()[10]
+        self.assertEqual(len(warnings), 1, warnings)
+        text = warnings[0]
+        for value in (self.N_DROPPED, self.N_ROWS, self.COLD_KEPT,
+                      self.HOT_KEPT):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertIn('below', text)
+        self.assertIn('above', text)
+        self.assertIn('shift-factor file', text)
+
+    def test_temperature_and_shift_figures_mark_the_last_kept_rows(self):
+        """fig4, fig41 and the shift figure carry lines at the last kept
+        temperatures, 97.19 and 170.15 C, on every facet."""
+        result = self._pmma()
+        edges = [self._sweep_row(self.pmma, self.COLD_KEPT),
+                 self._sweep_row(self.pmma, self.HOT_KEPT)]
+        for index in (4, 5, 7):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], edges, rtol=0, atol=1e-6)
+
+    def test_frequency_figures_mark_the_kept_rows_master_frequencies(self):
+        """fig1/fig11 carry lines at each last kept row's a_T, read along
+        the table's end segment (source omega 1); fig2/fig3 at 1/a_T."""
+        result = self._pmma()
+        omegas = [self._end_segment_a_T(self.pmma_table,
+                                        self._sweep_row(self.pmma, T))
+                  for T in (self.COLD_KEPT, self.HOT_KEPT)]
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], omegas, rtol=1e-6)
+        for index in (2, 3):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index],
+                                   [1.0 / w for w in omegas], rtol=1e-6)
+
+    def test_every_lined_figure_is_stamped_with_the_drop(self):
+        """Each lined figure carries a caption naming the 16 rows dropped
+        and both last kept temperatures."""
+        result = self._pmma()
+        for index in self.LINED:
+            with self.subTest(figure=index):
+                texts = notices(figure_json(result[index]))
+                self.assertTrue(any(
+                    names_number(t, self.N_DROPPED)
+                    and names_number(t, self.COLD_KEPT)
+                    and names_number(t, self.HOT_KEPT) for t in texts),
+                    texts)
+
+    def test_drop_past_one_end_names_and_marks_that_side_only(self):
+        """DGEBA-IPDA drops 4 of 95 rows above 195.98 C; its 99.97 C row,
+        0.03 C past the table's cold end, is kept and gets no line."""
+        result = self._cached('dgeba', self.dgeba, 'temperature',
+                              shift_model='manual',
+                              shiftData=self.dgeba_table)
+        self.assertEqual(len(self._experiment_x(result[0])), 91)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        for value in (4, 95, 195.98):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertIn('above', text)
+        self.assertNotIn('below', text)
+        self._assert_lines(result[4], [self._sweep_row(self.dgeba, 195.98)],
+                           rtol=0, atol=1e-6)
+
+    def test_rows_the_fifteen_decade_guard_drops_are_not_counted(self):
+        """With a WLF request driven by a table, 7 cold rows past 15
+        decades still drop silently; only the 3 rows past the table's hot
+        end are reported, of 33, above 80 C, at a_T 1e-3."""
+        T = np.append(np.linspace(0.0, 80.0, 30), [83.0, 85.0, 87.0])
+        data = {'Temperature': T, 'E Storage': 10.0 ** (3.0 - T / 40.0),
+                'E Loss': np.full(len(T), 50.0)}
+        table = {'Temperature': np.linspace(0.0, 80.0, 9),
+                 'a_T': 10.0 ** np.linspace(20, -3, 9)}
+        result = self._run(data, 'temperature', shift_model='WLF', Tg=25.0,
+                           C1=17.44, C2=51.6, shiftData=table)
+        self.assertEqual(len(self._experiment_x(result[0])), 23)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        for value in (3, 33, 80.0):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertNotIn('below', text)
+        self._assert_lines(result[4], [80.0], rtol=0, atol=1e-6)
+        self._assert_lines(result[0], [1e-3], rtol=1e-6)
+
+    def test_line_frequency_follows_the_kept_rows_source_frequency(self):
+        """With a Frequency column the line on fig1 sits at the last kept
+        row's own frequency times its a_T (100 x 0.1 at 40 C), and on fig2
+        at the reciprocal."""
+        T = np.append(np.arange(20.0, 41.0, 1.0), [43.0, 45.0])
+        data = {'Temperature': T, 'E Storage': 10.0 ** (3.0 - T / 40.0),
+                'E Loss': np.full(len(T), 50.0),
+                'Frequency': 10.0 ** (T / 20.0)}
+        table = {'Temperature': [20.0, 30.0, 40.0], 'a_T': [10.0, 1.0, 0.1]}
+        result = self._run(data, 'temperature', shift_model='manual',
+                           shiftData=table)
+        self._assert_lines(result[0], [10.0], rtol=1e-6)
+        self._assert_lines(result[2], [0.1], rtol=1e-6)
+
+    # --- frequency domain: master-curve points past the table ---
+
+    def test_points_past_the_a_T_range_leave_the_temperature_view(self):
+        """PMMA's temperature view keeps 40 of 45 points, 122.8 to 167.7 C,
+        none stacked at the table's 169.35 C; the fit keeps all 45."""
+        result = self._pmma_view()
+        for index in (4, 5):
+            with self.subTest(figure=index):
+                x = self._experiment_x(result[index])
+                self.assertEqual(len(x), self.N_POINTS - self.N_LOW)
+                self.assertAlmostEqual(x.min(), 122.8, delta=0.06)
+                self.assertAlmostEqual(x.max(), 167.7, delta=0.06)
+        self.assertEqual(len(self._experiment_x(result[0])), self.N_POINTS)
+
+    def test_view_warning_names_only_the_end_that_dropped(self):
+        """One warning names 5 of 45 points at the low-frequency end, and
+        no high-frequency end."""
+        warnings = self._pmma_view()[10]
+        self.assertEqual(len(warnings), 1, warnings)
+        text = warnings[0]
+        for value in (self.N_LOW, self.N_POINTS):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertIn('low', text)
+        self.assertNotIn('high', text)
+
+    def test_view_warning_names_both_ends_when_both_dropped(self):
+        """VeroCyan's master curve drops 39 of 665 points at the low and 51
+        at the high-frequency end."""
+        result = self._cached('verocyan view', self.verocyan_master,
+                              'frequency', shift_model='manual',
+                              shiftData=self.verocyan_table)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        for value in (39, 51, 665):
+            self.assertTrue(names_number(text, value), (value, text))
+        self.assertIn('low', text)
+        self.assertIn('high', text)
+
+    def test_view_drop_is_noticed_on_the_temperature_figures_only(self):
+        """fig4/fig41 gain a caption naming the 5 points; no figure gets a
+        line, and the other figures' captions are those of the same fit
+        with no temperature view."""
+        result = self._pmma_view()
+        for index in (4, 5):
+            with self.subTest(figure=index):
+                texts = notices(figure_json(result[index]))
+                self.assertTrue(any(names_number(t, self.N_LOW)
+                                    for t in texts), texts)
+        for index in self.LINED:
+            with self.subTest(figure=index):
+                self.assertEqual(
+                    vertical_lines(figure_json(result[index])), [])
+        bare = self._cached('pmma bare', self.pmma_master, 'frequency')
+        for index in (0, 1, 2, 3):
+            with self.subTest(figure=index):
+                self.assertEqual(notices(figure_json(result[index])),
+                                 notices(figure_json(bare[index])))
+        self.assertEqual(notices(figure_json(result[7])), [])
+
+
 class TestUpdateLineChartTermLabels(unittest.TestCase):
     """
     Every "N-Term Prony" label counts decaying terms only. The equilibrium

@@ -55,7 +55,9 @@ from app.utils.util import upload_init
 
 from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
 from ._route_helpers import make_app, make_token
-from ._figure_lines import facet_axes, names_number, vertical_lines
+from ._figure_lines import (
+    facet_axes, names_number, trace_x, vertical_lines,
+)
 from ._tc_scan import assert_search_properties
 
 
@@ -1557,6 +1559,126 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
                          [['Temperature', 'a_T']] * len(table['a_T']))
         np.testing.assert_allclose([r['a_T'] for r in records],
                                    table['a_T'])
+
+
+class TestExtractRouteShiftTable(unittest.TestCase):
+    """
+    E2E: a shift-factor file applied through POST /tri-ve/extract/ in both
+    domains. The bundled PMMA sweep, table and master curve are copied, and
+    synthetic files written, to a temporary files directory.
+    """
+
+    _orig_files_dir = None
+    _tmpdir = None
+    SWEEP = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
+    TABLE = 'PMMA-R09-shift-factors-148C.csv'
+    MASTER = 'PMMA-R09-master-clean-148C.csv'
+    COOL_SWEEP = 'table_cool_sweep.tsv'
+    HOT_TABLE = 'table_200_300.tsv'
+    FAR_TABLE = 'table_far_a_T.tsv'
+    # PMMA: 16 of 75 sweep rows past the table's 97.53-169.35 C by more
+    # than 1 C, last kept at 97.19 and 170.15 C; 5 of the master curve's
+    # 45 points lie beyond its a_T range at the low-frequency end.
+    N_ROWS, N_DROPPED = 75, 16
+    COLD_KEPT, HOT_KEPT = 97.19, 170.15
+    N_POINTS, N_LOW = 45, 5
+
+    @classmethod
+    def setUpClass(cls):
+        cls._orig_files_dir = Config.FILES_DIRECTORY
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        tmp = cls._tmpdir.name
+        for name in (cls.SWEEP, cls.TABLE, cls.MASTER):
+            shutil.copy(os.path.join(DYNAMFIT_DIR, name), tmp)
+        with open(os.path.join(tmp, cls.COOL_SWEEP), 'w') as f:
+            for T in np.arange(0.0, 81.0, 4.0):
+                f.write(f'{T:.1f}\t{10.0 ** (9.0 - T / 40.0):.6e}\t'
+                        f'{10.0 ** (8.0 - T / 40.0):.6e}\n')
+        tables = {cls.HOT_TABLE: ((200.0, 250.0, 300.0), (1.0, 0.0, -1.0)),
+                  cls.FAR_TABLE: ((10.0, 20.0), (20.0, 19.0))}
+        for name, (T_rows, log_a_T) in tables.items():
+            with open(os.path.join(tmp, name), 'w') as f:
+                for T, log_a in zip(T_rows, log_a_T):
+                    f.write(f'{T:.1f}\t{10.0 ** log_a:.6e}\n')
+        Config.FILES_DIRECTORY = tmp
+        Config.SECRET_KEY = 'test-secret'
+        cls.client = make_app().test_client()
+        cls.headers = {
+            'Authorization': f'Bearer {make_token()}',
+            'Content-Type': 'application/json',
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        Config.FILES_DIRECTORY = cls._orig_files_dir
+        cls._tmpdir.cleanup()
+
+    def _post(self, file_name, shift_file_name, domain):
+        body = {'file_name': file_name, 'domain': domain,
+                'number_of_prony': 10, 'smoothness': 0.1,
+                'transform_method': 'manual',
+                'shift_file_name': shift_file_name}
+        return self.client.post('/tri-ve/extract/', data=json.dumps(body),
+                                headers=self.headers)
+
+    def _ok(self, resp):
+        self.assertEqual(resp.status_code, 200, resp.data[:400])
+        return json.loads(resp.data)['response']
+
+    def _refused(self, resp):
+        self.assertEqual(resp.status_code, 400, resp.data[:400])
+        return json.loads(resp.data)['message']
+
+    def test_sweep_rows_past_the_table_are_warned_and_marked(self):
+        """A 200 whose one warning names 16 of 75 rows, below 97.19 and
+        above 170.15 C; the temperature chart marks both on every facet."""
+        response = self._ok(self._post(self.SWEEP, self.TABLE,
+                                       'temperature'))
+        warnings = response['warnings']
+        self.assertEqual(len(warnings), 1, warnings)
+        for value in (self.N_DROPPED, self.N_ROWS, self.COLD_KEPT,
+                      self.HOT_KEPT):
+            self.assertTrue(names_number(warnings[0], value),
+                            (value, warnings[0]))
+        fig = response['complex-temp-chart']
+        lines = vertical_lines(fig)
+        for axis in sorted(facet_axes(fig)):
+            with self.subTest(axis=axis):
+                got = sorted(x for a, x in lines if a == axis)
+                np.testing.assert_allclose(
+                    got, [self.COLD_KEPT, self.HOT_KEPT], rtol=0, atol=0.01)
+
+    def test_sweep_sharing_no_temperature_range_with_the_table_is_400(self):
+        """A 0-80 C sweep against a 200-300 C table is a 400 saying the two
+        share no temperature range."""
+        message = self._refused(self._post(self.COOL_SWEEP, self.HOT_TABLE,
+                                           'temperature'))
+        self.assertIn('shift-factor file', message)
+        self.assertIn('temperature range', message)
+
+    def test_master_points_past_the_a_T_range_are_warned(self):
+        """A 200 whose one warning names 5 of 45 points at the
+        low-frequency end; the temperature chart holds the other 40."""
+        response = self._ok(self._post(self.MASTER, self.TABLE,
+                                       'frequency'))
+        warnings = response['warnings']
+        self.assertEqual(len(warnings), 1, warnings)
+        for value in (self.N_LOW, self.N_POINTS):
+            self.assertTrue(names_number(warnings[0], value),
+                            (value, warnings[0]))
+        self.assertIn('low', warnings[0])
+        (trace,) = [t for t in response['complex-temp-chart']['data']
+                    if t.get('name') == 'Experiment'
+                    and (t.get('xaxis') or 'x') == 'x']
+        self.assertEqual(len(trace_x(trace)), self.N_POINTS - self.N_LOW)
+
+    def test_master_curve_wholly_past_the_a_T_range_is_400(self):
+        """A table whose a_T (1e19 to 1e20) no point of the master curve
+        reaches is a 400 naming another reference temperature and Hz."""
+        message = self._refused(self._post(self.MASTER, self.FAR_TABLE,
+                                           'frequency'))
+        self.assertIn('reference', message.lower())
+        self.assertIn('Hz', message)
 
 if __name__ == '__main__':
     unittest.main()

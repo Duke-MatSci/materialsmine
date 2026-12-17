@@ -4,8 +4,8 @@ conversions: WLF, Arrhenius (`_arr_shift`), the piecewise `hybrid_shift`, the
 inverse WLF and inverse hybrid, and the `tts_*` DataFrame transforms that
 apply them.
 
-Pure functions — no Flask app; only the 'BT' cases read bundled sweeps from
-disk. Run while iterating on shift
+Pure functions — no Flask app; only the 'BT' and bundled shift-table cases
+read bundled files from disk. Run while iterating on shift
 math or the TTS collapse/scatter logic.
 
     python -m unittest tests.trive.test_shift_factors
@@ -723,6 +723,165 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
             tts_temperature_to_frequency_V2(_bt_peaked_df(), 'bogus', Tg=40.0)
 
 
+def _table_sweep(T_values):
+    """A sweep at the given temperatures with no Frequency column, so a
+    row's shifted Frequency is its a_T; 'row' numbers the rows."""
+    T = np.asarray(T_values, dtype=float)
+    n = len(T)
+    return pd.DataFrame({
+        'Temperature': T, "E'": np.full(n, 100.0), "E''": np.full(n, 10.0),
+        'row': np.arange(n),
+    })
+
+
+def _bundled(name, domain):
+    with mock.patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+        return upload_init(name, domain)
+
+
+class TestTtsTemperatureToFrequencyV2ShiftTable(unittest.TestCase):
+    """
+    A shift-factor table applied to a temperature sweep: log10 a_T is
+    averaged over a table's equal temperatures, rows up to 1 C past the
+    table's temperature range follow its end segment, and rows further
+    out are dropped.
+    """
+
+    # (sweep, table, rows kept, coldest and hottest kept temperature)
+    BUNDLED = (
+        ('VeroCyan-1Hz_temp.tsv', 'VeroCyan-80C_shiftfactors.tsv',
+         122, None),
+        ('PETMP-TATATO-OLD-wide-bar-1Hz_temp.tsv',
+         'PETMP-TATATO-OLD-wide-bar-55C_shiftfactors.tsv', 75, None),
+        ('PMMA-R09-1Hz_temp-sweep-clean.csv',
+         'PMMA-R09-shift-factors-148C.csv', 59, (97.19, 170.15)),
+        ('agilus30-1Hz_temp.tsv', 'agilus30-20C_shiftfactors.tsv',
+         85, (-30.03, None)),
+        ('dgeba-ipd-wide-bar-1Hz_temp.tsv',
+         'dgeba-ipd-wide-bar-170C_shiftfactors.tsv', 91, (99.97, 195.98)),
+    )
+
+    @staticmethod
+    def _log10_a_T(df, table):
+        """{temperature: log10 a_T} for the rows the transform keeps."""
+        result = tts_temperature_to_frequency_V2(df, 'manual',
+                                                 shiftData=table)
+        T = df.set_index('row')['Temperature']
+        return dict(zip(T.loc[result['row']].to_numpy(),
+                        np.log10(result['Frequency'].to_numpy())))
+
+    def _assert_log10_a_T(self, got, expected):
+        self.assertEqual(sorted(got), sorted(expected), got)
+        np.testing.assert_allclose([got[T] for T in sorted(expected)],
+                                   [expected[T] for T in sorted(expected)],
+                                   rtol=0, atol=1e-9)
+
+    def test_repeated_end_temperature_is_averaged_and_nothing_drops(self):
+        """Two table rows at 10 C count as one at their mean log10 a_T, 4;
+        rows at and just past that end keep finite shifts along the
+        averaged end segment."""
+        table = {'Temperature': [10.0, 10.0, 20.0, 30.0, 40.0],
+                 'a_T': [1e3, 1e5, 1e2, 1e1, 1.0]}
+        df = _table_sweep([9.5, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0,
+                           40.0, 40.5])
+        self._assert_log10_a_T(self._log10_a_T(df, table), {
+            9.5: 4.1, 10.0: 4.0, 15.0: 3.0, 20.0: 2.0, 25.0: 1.5,
+            30.0: 1.0, 35.0: 0.5, 40.0: 0.0, 40.5: -0.05})
+
+    def test_repeated_interior_temperature_is_averaged_over_every_row(self):
+        """Three table rows at 20 C (log10 a_T 0, 0.5 and 2.5) count as
+        one at 1.0, at that temperature and on both sides of it."""
+        table = {'Temperature': [10.0, 20.0, 20.0, 20.0, 30.0],
+                 'a_T': 10.0 ** np.array([2.0, 0.0, 0.5, 2.5, -1.0])}
+        df = _table_sweep([10.0, 15.0, 20.0, 25.0, 30.0])
+        self._assert_log10_a_T(self._log10_a_T(df, table), {
+            10.0: 2.0, 15.0: 1.5, 20.0: 1.0, 25.0: 0.0, 30.0: -1.0})
+
+    def test_rows_within_a_degree_past_the_table_follow_its_end_segment(
+            self):
+        """Rows 0.9 C past either end are kept and extrapolated in log10
+        a_T; rows 1.1 C past are dropped."""
+        table = {'Temperature': [20.0, 30.0, 40.0], 'a_T': [10.0, 1.0, 0.1]}
+        df = _table_sweep([18.9, 19.1, 20.0, 30.0, 40.0, 40.9, 41.1])
+        self._assert_log10_a_T(self._log10_a_T(df, table), {
+            19.1: 1.09, 20.0: 1.0, 30.0: 0.0, 40.0: -1.0, 40.9: -1.09})
+
+    def test_unusable_table_rows_are_ignored_and_do_not_widen_the_range(
+            self):
+        """Rows with a NaN temperature or a NaN or non-positive a_T take
+        no part: the range is 20 to 40 C, so rows at 5 and 55 drop."""
+        table = {'Temperature': [np.nan, 0.0, 20.0, 30.0, 40.0, 60.0],
+                 'a_T': [1e3, np.nan, 10.0, 1.0, 0.1, -5.0]}
+        df = _table_sweep([5.0, 19.5, 30.0, 40.5, 55.0])
+        self._assert_log10_a_T(self._log10_a_T(df, table), {
+            19.5: 1.05, 30.0: 0.0, 40.5: -1.05})
+
+    def test_table_with_fewer_than_two_usable_temperatures_raises(self):
+        """One row, one temperature twice, or one usable row: a ValueError
+        about the shift-factor file."""
+        df = _table_sweep([29.5, 30.0, 30.5])
+        for case, table in (
+                ('one row', {'Temperature': [30.0], 'a_T': [1.0]}),
+                ('one temperature', {'Temperature': [30.0, 30.0],
+                                     'a_T': [1.0, 10.0]}),
+                ('one usable row', {'Temperature': [10.0, 20.0, 30.0],
+                                    'a_T': [1.0, -1.0, np.nan]})):
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError) as ctx:
+                    tts_temperature_to_frequency_V2(df, 'manual',
+                                                    shiftData=table)
+                self.assertIn('file', str(ctx.exception).lower())
+
+    def test_sweep_sharing_no_temperature_range_with_the_table_raises(self):
+        """A 0-80 C sweep against a 200-300 C table is a ValueError saying
+        the two share no temperature range, raised before the 15-decade
+        guard whether or not the extrapolation would pass it."""
+        df = _table_sweep(np.arange(0.0, 81.0, 10.0))
+        for case, table in (
+                ('shallow', {'Temperature': [200.0, 300.0],
+                             'a_T': [10.0, 0.1]}),
+                ('steep', {'Temperature': [200.0, 201.0],
+                           'a_T': [1.0, 0.1]})):
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError) as ctx:
+                    tts_temperature_to_frequency_V2(df, 'manual',
+                                                    shiftData=table)
+                message = str(ctx.exception)
+                self.assertIn('shift-factor file', message)
+                self.assertIn('temperature range', message)
+                self.assertNotIn('shift-factor window', message)
+
+    def test_rows_inside_the_range_but_past_fifteen_decades_keep_the_guard(
+            self):
+        """When every row lies inside the table's range but past the
+        15-decade guard, the guard's error stands."""
+        table = {'Temperature': [0.0, 80.0], 'a_T': [1e20, 1e18]}
+        with self.assertRaisesRegex(ValueError, 'shift-factor window'):
+            tts_temperature_to_frequency_V2(
+                _table_sweep([10.0, 20.0, 30.0]), 'manual', shiftData=table)
+
+    def test_bundled_sweeps_keep_the_rows_their_tables_reach(self):
+        """Each bundled sweep against its own table: PMMA keeps 59 of 75
+        rows, 97.19 to 170.15 C; DGEBA-IPDA 91 of 95, 99.97 to 195.98 C;
+        Agilus30's -30.03 C row is kept; VeroCyan and PETMP keep all."""
+        for sweep, table_name, n_kept, edges in self.BUNDLED:
+            with self.subTest(sweep=sweep):
+                upload = _bundled(sweep, 'temperature')
+                table = _bundled(table_name, 'shift')
+                df = _table_sweep(upload['Temperature']).assign(**{
+                    "E'": upload['E Storage'], "E''": upload['E Loss']})
+                result = tts_temperature_to_frequency_V2(
+                    df, 'manual', shiftData=table)
+                self.assertEqual(len(result), n_kept)
+                kept = np.sort(df.set_index('row')['Temperature']
+                               .loc[result['row']].to_numpy())
+                if edges is None:
+                    continue
+                for got, want in zip((kept[0], kept[-1]), edges):
+                    if want is not None:
+                        self.assertAlmostEqual(got, want, delta=0.01)
+
+
 class TestTtsFrequencyToTemperature(unittest.TestCase):
     T_REF = 25.0
     C1 = 17.44
@@ -1051,6 +1210,97 @@ class TestTtsFrequencyToTemperatureV2(unittest.TestCase):
         tts_frequency_to_temperature_V2(df, 'manual', shiftData=self._shift())
         self.assertListEqual(list(df.columns), original_columns)
         np.testing.assert_array_equal(df['Frequency'].values, original_freq)
+
+
+class TestTtsFrequencyToTemperatureV2ShiftTableRange(unittest.TestCase):
+    """
+    A master curve read through a shift-factor table at omega_ref = 1:
+    points beyond the table's a_T range leave the temperature view rather
+    than pile up at its end temperatures, and a table's equal temperatures
+    count once, at their mean log10 a_T.
+    """
+
+    # log10 a_T = 2, 1, 0, -1, -2 at 10 ... 50 C.
+    TABLE = {'Temperature': [10.0, 20.0, 30.0, 40.0, 50.0],
+             'a_T': [1e2, 1e1, 1e0, 1e-1, 1e-2]}
+    # (master curve, table, points kept, temperatures left)
+    BUNDLED = (
+        ('VeroCyan-80C_mastercurve.tsv', 'VeroCyan-80C_shiftfactors.tsv',
+         575, (-10.0, 109.5)),
+        ('PETMP-TATATO-OLD-wide-bar-55C_mastercurve.tsv',
+         'PETMP-TATATO-OLD-wide-bar-55C_shiftfactors.tsv',
+         343, (30.5, 90.0)),
+        ('PMMA-R09-master-clean-148C.csv', 'PMMA-R09-shift-factors-148C.csv',
+         40, (122.8, 167.7)),
+        ('agilus30-20C_mastercurve.tsv', 'agilus30-20C_shiftfactors.tsv',
+         430, (-29.9, 69.9)),
+        ('dgeba-ipd-wide-bar-170C_mastercurve.tsv',
+         'dgeba-ipd-wide-bar-170C_shiftfactors.tsv', 517, (105.1, 194.7)),
+    )
+
+    @staticmethod
+    def _master(freqs):
+        freqs = np.asarray(freqs, dtype=float)
+        n = len(freqs)
+        return pd.DataFrame({'Frequency': freqs, "E'": np.full(n, 100.0),
+                             "E''": np.full(n, 10.0)})
+
+    def _temperatures(self, freqs, table):
+        result = tts_frequency_to_temperature_V2(
+            self._master(freqs), 'manual', shiftData=table)
+        return np.sort(result['Temperature'].to_numpy())
+
+    def test_points_beyond_the_a_T_range_are_dropped_and_its_ends_kept(self):
+        """Of 1e-3 ... 1e3 rad/s, the points at a_T 1e-2 and 1e2 (the
+        table's ends) and 1 are kept; 1e-3 and 1e3 leave the view."""
+        np.testing.assert_allclose(
+            self._temperatures([1e-3, 1e-2, 1.0, 1e2, 1e3], self.TABLE),
+            [10.0, 30.0, 50.0], rtol=0, atol=1e-9)
+
+    def test_range_is_the_extreme_a_T_of_the_usable_rows(self):
+        """A noisy interior a_T of 10**2.5 widens the range past the end
+        rows' 10**2; a zero a_T does not widen it below 10**-2."""
+        table = {'Temperature': [0.0, 10.0, 20.0, 30.0, 40.0, 50.0],
+                 'a_T': [0.0, 1e2, 1e1, 10.0 ** 2.5, 1e-1, 1e-2]}
+        got = self._temperatures(
+            [1e-5, 1e-2, 10.0 ** 2.2, 10.0 ** 2.5, 10.0 ** 2.6], table)
+        self.assertEqual(len(got), 3, got)
+
+    def test_repeated_temperature_takes_the_averaged_curve(self):
+        """Table rows at 20 C with log10 a_T 2 and 0 count as one at 1:
+        a_T 1, 10 and 100 read 25, 20 and 15 C, not a plateau at 20."""
+        table = {'Temperature': [10.0, 20.0, 20.0, 30.0],
+                 'a_T': [1e3, 1e2, 1e0, 1e-1]}
+        np.testing.assert_allclose(
+            self._temperatures([1.0, 1e1, 1e2], table), [15.0, 20.0, 25.0],
+            rtol=0, atol=1e-9)
+
+    def test_no_point_inside_the_a_T_range_raises_naming_the_usual_causes(
+            self):
+        """Every point beyond the table's a_T range is a ValueError naming
+        a different reference temperature and frequencies in Hz."""
+        with self.assertRaises(ValueError) as ctx:
+            tts_frequency_to_temperature_V2(
+                self._master([1e5, 1e6]), 'manual', shiftData=self.TABLE)
+        message = str(ctx.exception)
+        self.assertIn('reference', message.lower())
+        self.assertIn('Hz', message)
+
+    def test_bundled_master_curves_keep_the_points_their_tables_reach(self):
+        """Each bundled master curve against its own table keeps the points
+        and temperature span the five tables reach at 1 rad/s."""
+        for master, table_name, n_kept, (lo, hi) in self.BUNDLED:
+            with self.subTest(master=master):
+                upload = _bundled(master, 'frequency')
+                df = pd.DataFrame({'Frequency': upload['Frequency'],
+                                   "E'": upload['E Storage'],
+                                   "E''": upload['E Loss']})
+                result = tts_frequency_to_temperature_V2(
+                    df, 'manual', shiftData=_bundled(table_name, 'shift'))
+                T = result['Temperature'].to_numpy()
+                self.assertEqual(len(T), n_kept)
+                self.assertAlmostEqual(T.min(), lo, delta=0.06)
+                self.assertAlmostEqual(T.max(), hi, delta=0.06)
 
 
 if __name__ == '__main__':
