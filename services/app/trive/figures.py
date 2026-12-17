@@ -728,7 +728,7 @@ def _build_coef_records(tau_i: np.ndarray, E_i: np.ndarray,
     return records
 
 
-def _build_shift_figure(shiftData, Tg, bt_points=None) -> tuple:
+def _build_shift_figure(shiftData, Tg=None, bt_points=None) -> tuple:
     """
     Build the shift-factor figure (a_T vs Temperature, log-y) and its table.
 
@@ -779,10 +779,10 @@ def _build_shift_figure(shiftData, Tg, bt_points=None) -> tuple:
 _BT_LABEL = 'Booij–Thoone'
 
 
-def _plot_shift_frames(frames, **px_kwargs):
+def _plot_shift_frames(frames):
     """
     The shift figure's log-y a_T vs Temperature plot of frames, each row
-    of which names its trace in 'Type'; px_kwargs go to px.line.
+    of which names its trace in 'Type'.
     """
     fig = px.line(
         pd.concat(frames, ignore_index=True),
@@ -793,7 +793,6 @@ def _plot_shift_frames(frames, **px_kwargs):
                 # Plotly renders HTML in axis titles, so the subscript can be
                 # a real capital T (the tab label makes do with Unicode ₜ).
                 'a_T': 'Shift Factor, a<sub>T</sub>'},
-        **px_kwargs,
     )
     fig.update_layout(
         autosize=False, margin=dict(l=80, r=60, t=60, b=80),

@@ -630,14 +630,14 @@ class TestTtsFrequencyToTemperatureV2(unittest.TestCase):
         AssertionError (the route refuses it first)."""
         df = self._master_df([0.1, 1.0, 10.0])
         with self.assertRaises(AssertionError):
-            tts_frequency_to_temperature_V2(df, 'WLF', Tg=30.0)
+            tts_frequency_to_temperature_V2(df, 'WLF')
 
     def test_bt_without_a_table_raises_value_error(self):
         """'BT' needs a temperature sweep's own moduli, so a master curve
         with no shift table is a ValueError naming Booij-Thoone."""
         df = self._master_df([0.1, 1.0, 10.0])
         with self.assertRaises(ValueError) as ctx:
-            tts_frequency_to_temperature_V2(df, 'BT', Tg=30.0)
+            tts_frequency_to_temperature_V2(df, 'BT')
         message = str(ctx.exception)
         self.assertIn('Thoone', message)
         self.assertIn('temperature', message.lower())

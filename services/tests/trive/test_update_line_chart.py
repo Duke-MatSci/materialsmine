@@ -353,7 +353,7 @@ class TestUpdateLineChartShiftFigure(unittest.TestCase):
         self.assertEqual(shift_records, [])
 
     def test_manual_draws_markers_only(self):
-        # 'manual' has no model curve of its own — Experiment markers only.
+        # 'manual' draws the file's Experiment markers only.
         *_, shift_fig, shift_records, _, _ = self._run(
             shift_model='manual', shiftData=self.shiftData)
         self.assertEqual([t.name for t in shift_fig.data], ['Experiment'])

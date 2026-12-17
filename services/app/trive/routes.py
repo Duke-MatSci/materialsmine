@@ -32,7 +32,7 @@ def as_float_or_none(value, name):
     """
     Coerce an optional request field to float, keeping None as None.
 
-    The Tg input reaches the client as text fields, so a hand-typed
+    The Tg input is a text field, so a hand-typed
     Tg arrives in the JSON body as the string "20"; without coercion it flows
     into numpy arithmetic and dies with "unsupported operand type(s) for -:
     'str' and 'float'" as a 500. Raises ValueError (the routes' 400 path)
@@ -96,10 +96,10 @@ def extract_data_from_file(request_id):
         # Default to 'none', not a real model: an absent transform_method means
         # the caller did not ask for a ω-T transformation.
         shift_model = data.get('transform_method') or 'none'
-        # The reference temperature
+        # The reference temperature. An emptied Tg box counts as blank under
+        # 'BT', which then takes the tan δ peak; 'manual' and 'none' keep the
+        # 400 for ''.
         Tg = data.get('Tg')
-        # An emptied Tg box counts as blank under 'BT', which then takes the
-        # tan δ peak; other models keep the 400 for ''.
         if shift_model == 'BT' and Tg == '':
             Tg = None
         Tg = as_float_or_none(Tg, 'Tg')
@@ -177,8 +177,6 @@ def extract_data_from_file(request_id):
         else:
             shift_reference = None
 
-        # Perform shift variable estimation
-
         # Booij-Thoone needs only a reference: with no table driving the
         # transform a blank Tg takes the tan δ peak.
         if shift_model == 'BT':
@@ -189,12 +187,11 @@ def extract_data_from_file(request_id):
 
         # A peak estimate hugging the edge of the measured range is suspect
         # (truncated transition, or an instrument artifact at the ramp's end),
-        # so those estimates ride back with a warning the client can show.
-        # Peak estimation is temperature-domain only: a master curve's tan-δ
-        # and E-loss peaks sit at FREQUENCIES, and reading one off as a °C
-        # value was a unit error that happened to draw plausible axes. The
-        # client no longer offers the checkboxes in the frequency domain;
-        # this 400 backs that up at the API.
+        # so the estimate rides back with a warning the client can show.
+        # Peak estimation is temperature-domain only: a master curve's tan δ
+        # peaks sit at FREQUENCIES, and reading one off as a °C
+        # value was a unit error that happened to draw plausible axes. This
+        # 400 refuses it at the API.
         estimate_warnings = []
         if Tg_estimate and domain != 'temperature':
             return jsonify({'message': (
@@ -219,15 +216,14 @@ def extract_data_from_file(request_id):
             if warning:
                 estimate_warnings.append(warning)
 
-        shift_params = dict(Tg=Tg, shift_model=shift_model, shiftData=shiftData)
-
         # Assuming the update_line_chart function returns values in a specific order
         result = update_line_chart(uploadData, number_of_prony, smoothness,
                                    fit_settings, domain,
                                    relative_error=relative_error,
                                    error_scale=error_scale,
                                    shift_reference=shift_reference,
-                                   **shift_params)
+                                   Tg=Tg, shift_model=shift_model,
+                                   shiftData=shiftData)
 
         # Unpacking values into a dictionary
         chart_data = {

@@ -300,7 +300,7 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
 
 
 def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, *,
-                                    Tg=None, shiftData=None,
+                                    shiftData=None,
                                     omega_ref: float = VIS_REF_FREQUENCY) -> pd.DataFrame:
     """
     Convert a frequency master curve to a temperature sweep via inverse TTS.
@@ -317,7 +317,6 @@ def tts_frequency_to_temperature_V2(freq_sweep_data: pd.DataFrame, shift_model, 
             ['Frequency', "E'", "E''"].
         shift_model (str): 'manual' or 'BT'. Without shiftData, 'manual'
             raises (no file) and 'BT' raises BT_FREQUENCY_DOMAIN_MESSAGE.
-        Tg (float): Accepted for symmetry with the forward V2; not used.
         shiftData: Optional shift-factor table {'Temperature': ..., 'a_T': ...};
             when present it is inverted whatever shift_model is.
         omega_ref (float): Reference (physical) frequency; a_T == 1 there.

@@ -355,8 +355,8 @@ class TestExtractRoute(unittest.TestCase):
     def test_frequency_manual_shift_chart_has_markers_and_table(self):
         """
         The shift figure and table must serialize through the real route:
-        manual + shift file draws the Experiment markers (no model curve —
-        'manual' has none) and emits one table row per shift-file point.
+        manual + shift file draws the Experiment markers
+        and emits one table row per shift-file point.
         """
         resp = self._post(self._freq_body(
             transform_method='manual', shift_file_name=self._SHIFT_FILE,
@@ -718,7 +718,7 @@ class TestExtractRouteErrorColumns(unittest.TestCase):
 class TestPeakEdgeWarning(unittest.TestCase):
     """
     Unit tests for peak_edge_warning: the edge-proximity caution attached to
-    estimated Tg/TC peaks. The threshold is strict — a peak exactly margin
+    an estimated peak such as Tg. The threshold is strict — a peak exactly margin
     degrees from the edge is trusted.
     """
 

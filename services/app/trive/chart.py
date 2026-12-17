@@ -208,7 +208,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
                 "Remove rows with zero or negative frequencies."
             )
         freq_sweep_data = df.rename(columns={'E Storage': "E'", 'E Loss': "E''"})
-        # Counterpart of the temperature branch's has_shift_params guard below,
+        # Counterpart of the temperature branch's can_shift guard below,
         # but an *intent* test rather than a capability one: the temperature
         # axis is a transform of the upload, not the upload itself, so it is
         # only drawn when a transform was actually requested. Once requested,
@@ -219,8 +219,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             fig41 = go.Figure()
         else:
             temp_sweep_data = tts_frequency_to_temperature_V2(
-                freq_sweep_data, shift_model,
-                Tg=Tg, shiftData=shiftData,
+                freq_sweep_data, shift_model, shiftData=shiftData,
             )
             plot_temp, temp_decimation = _decimate_for_plot(temp_sweep_data)
             fig4, fig41 = _build_temperature_figures(plot_temp)
@@ -235,7 +234,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             if view_drop:
                 _stamp_notice((fig4, fig41), view_drop['notice'])
                 warnings.append(view_drop['warning'])
-            shift_fig, shift_records = _build_shift_figure(shiftData, Tg)
+            shift_fig, shift_records = _build_shift_figure(shiftData)
 
     elif domain == "temperature":
         temp_sweep_data = df.rename(columns={'E Storage': "E'", 'E Loss': "E''"})
@@ -243,15 +242,13 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         fig4, fig41 = _build_temperature_figures(plot_temp)
         _annotate_decimation((fig4, fig41), temp_decimation)
 
-        # `is not None` rather than truthy checks: Tg = 0 °C is a valid
-        # reference, and the route default-fills numeric estimates that may
-        # legitimately be zero.
-        # 'BT' needs only the sweep and Tg; V2 raises when Tg is missing.
-        has_shift_params = shiftData is not None or shift_model == 'BT'
-        if not has_shift_params:
+        # A shift-factor file, or 'BT', which needs only the sweep and Tg;
+        # V2 raises when Tg is missing.
+        can_shift = shiftData is not None or shift_model == 'BT'
+        if not can_shift:
             # No way to bring temperature data onto a master curve, so the
             # frequency-domain figures and coefficient table are not produced
-            # (and there is no shift model to draw).
+            # (and there are no shift factors to draw).
             empty = go.Figure()
             return _ChartResult((
                 empty, empty, empty, empty, fig4, fig41,

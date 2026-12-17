@@ -39,7 +39,7 @@ def peak_edge_warning(peak_T: float, T: np.ndarray, label: str,
     """
     Warn when an estimated peak temperature sits near the data's edge.
 
-    A tan-δ or E-loss peak within margin °C of the measured range's end is
+    A tan δ peak within margin °C of the measured range's end is
     suspect: the true peak may lie beyond the range, or the "peak" may be a
     boundary/instrument artifact (the failure mode that motivated this check —
     the bundled Agilus30 ramp's since-cropped tail rows spiked tan δ at the
