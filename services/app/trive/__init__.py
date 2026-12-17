@@ -30,6 +30,9 @@ bottom-up:
     calibration  the reverse direction — fitting C1/C2/Ea to measured shift
                  data, searching for a hybrid TC when none is given, and the
                  Tg and TC estimates from a temperature sweep's peaks
+    booij_thoone shift factors from a temperature sweep's own moduli
+                 (Booij & Thoone 1982), and the rows whose loss is high
+                 enough to refer to
     tts          applying a shift model to a data frame, both directions
 
     figures      plotly figures, their captions, the uncertainty ribbons and
@@ -51,6 +54,11 @@ import os
 # (app.config and the test modules set it too, for the same reason.)
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 
+from .booij_thoone import (  # noqa: E402
+    BT_MIN_TAN_DELTA,
+    booij_thoone_log10_shift,
+    booij_thoone_window,
+)
 from .calibration import (  # noqa: E402
     argmax_peak,
     estimate_tc,
@@ -102,6 +110,7 @@ from .tts import (  # noqa: E402
 )
 
 __all__ = [
+    'BT_MIN_TAN_DELTA',
     'EXPECTED_DOMAIN_COLUMNS',
     'MAX_ABS_LOG10_SHIFT',
     'PRONY_TERMS_MAX',
@@ -114,6 +123,8 @@ __all__ = [
     'UNIVERSAL_WLF_C2',
     'VIS_REF_FREQUENCY',
     'argmax_peak',
+    'booij_thoone_log10_shift',
+    'booij_thoone_window',
     'compute_complex',
     'compute_relaxation_modulus',
     'estimate_tc',

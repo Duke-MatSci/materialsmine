@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.interpolate import interp1d
 
+from .booij_thoone import booij_thoone_log10_shift, booij_thoone_window
 from .shift import (hybrid_shift, inverse_hybrid_shift, inverse_wlf_shift,
                     wlf_log10_shift, wlf_shift)
 
@@ -60,7 +61,10 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
             sweep); like every frequency here it is taken as rad/s.
         shift_model (str): Which shift function to apply. 'WLF' uses
             wlf_shift on the rows wlf_window keeps; 'hybrid' uses hybrid_shift
-            (Arrhenius at or below TC, WLF above); 'manual' requires
+            (Arrhenius at or below TC, WLF above); 'BT' derives a_T from the
+            sweep's own moduli (booij_thoone_log10_shift, referred to Tg) on
+            the rows booij_thoone_window keeps, needs one measurement
+            frequency, and ignores C1, C2, Ea and TC; 'manual' requires
             shiftData and uses it directly.
         Tg (float): WLF reference temperature (used when shift_model == 'WLF').
         TC (float): Hybrid WLF/Arrhenius crossover temperature (used when
@@ -128,6 +132,32 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         a_T[in_window] = wlf_shift(T[in_window], Tg, C1, C2)
     elif shift_model == 'hybrid':
         a_T = hybrid_shift(T, TC, C1, C2, Ea)
+    elif shift_model == 'BT':
+        if Tg is None:
+            raise ValueError(
+                "The Booij-Thoone shift model needs a reference temperature "
+                "(Tg)."
+            )
+        if 'Frequency' in df.columns:
+            freq = df['Frequency'].to_numpy(dtype=float)
+            if not np.allclose(freq, freq[0], rtol=1e-6, atol=0.0):
+                raise ValueError(
+                    "The Booij-Thoone shift model needs one measurement "
+                    "frequency, but the Frequency column varies between rows."
+                )
+        E_stor = df["E'"].to_numpy()
+        E_loss = df["E''"].to_numpy()
+        log_a_T = booij_thoone_log10_shift(T, E_stor, E_loss, Tg)
+        in_window = booij_thoone_window(T, E_stor, E_loss, Tg)
+        if not np.any(in_window):
+            raise ValueError(
+                f"The loss at the reference temperature {Tg:g} is too low to "
+                "refer to (tan delta below the Booij-Thoone floor); pick a "
+                "reference nearer the loss peak."
+            )
+        with np.errstate(over='ignore'):
+            a_T = np.power(10.0, log_a_T)
+        a_T[~in_window] = np.nan
     elif shift_model == 'manual':
         raise ValueError(
             "Manual shift model selected but no shift-factor file was provided. "
@@ -136,14 +166,22 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     else:
         assert False, (
             f"Unknown shift_model: {shift_model!r}; expected 'WLF', 'hybrid', "
-            "or 'manual'. The route must restrict shift_model to this set."
+            "'BT', or 'manual'. The route must restrict shift_model to this set."
         )
 
-    T_ref = {'WLF': Tg, 'hybrid': TC}.get(shift_model)  # None for 'manual'
+    T_ref = {'WLF': Tg, 'hybrid': TC, 'BT': Tg}.get(shift_model)  # None for 'manual'
 
-    # Drop rows outside the valid shift window (see MAX_ABS_LOG10_SHIFT).
-    with np.errstate(divide='ignore', invalid='ignore'):
-        keep = np.abs(np.log10(a_T)) <= MAX_ABS_LOG10_SHIFT
+    if shift_model == 'BT' and not shiftData:
+        # BT's own window has dropped the low-loss rows; the 15-decade guard's
+        # verdict would depend on T_ref, so only finite a_T is required here.
+        keep = np.isfinite(a_T) & (a_T > 0)
+        if not np.any(keep):
+            raise ValueError(
+                "No data rows have a usable Booij-Thoone shift factor.")
+    else:
+        # Drop rows outside the valid shift window (see MAX_ABS_LOG10_SHIFT).
+        with np.errstate(divide='ignore', invalid='ignore'):
+            keep = np.abs(np.log10(a_T)) <= MAX_ABS_LOG10_SHIFT
     if not np.any(keep):
         raise ValueError(
             "No data rows fall within the valid shift-factor window "
