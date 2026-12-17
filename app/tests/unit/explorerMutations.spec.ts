@@ -111,6 +111,14 @@ describe('explorer mutations — dynamfit shift coefficients', () => {
   });
 });
 
+describe('explorer mutations — dynamfit transform method', () => {
+  it('setDynamfitTransformMethod stores Booij–Thoone', () => {
+    const state = makeState();
+    mutations.setDynamfitTransformMethod(state, 'BT');
+    expect(state.dynamfitTransformMethod).toBe('BT');
+  });
+});
+
 describe('explorer mutations — grid size follows the term cap in a fit response', () => {
   const withRange = (range: number): ExplorerState =>
     makeState({
