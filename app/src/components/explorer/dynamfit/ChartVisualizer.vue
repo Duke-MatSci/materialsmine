@@ -103,23 +103,8 @@
 
     <!-- The cross-domain charts are only built when a transform was requested.
          Say why the tab is blank rather than leaving the user staring at it. -->
-    <div
-      class="dynamfit-note dynamfit-note--below"
-      v-if="isFrequencyData && onTempTab && !tempChartsBuilt"
-    >
-      <b>Note:</b> Check <b>ω-T Transformation</b> in the settings panel to compute the
-      temperature response from this frequency data.
-    </div>
-    <div
-      class="dynamfit-note dynamfit-note--below"
-      v-if="isTempData && onFreqTab && !freqChartsBuilt"
-    >
-      <b>Note:</b> Check <b>ω-T Transformation</b> in the settings panel to compute the
-      frequency response from this temperature data.
-    </div>
-    <div class="dynamfit-note dynamfit-note--below" v-if="onShiftTab && !shiftChartBuilt">
-      <b>Note:</b> Check <b>ω-T Transformation</b> and choose Booij–Thoone or a
-      shift-factor file to see the shift factors applied to this data.
+    <div class="dynamfit-note dynamfit-note--below" v-if="blankNote">
+      <b>Note:</b> {{ blankNote }}
     </div>
   </div>
 </template>
@@ -128,6 +113,7 @@
 import { computed, ref, watch } from 'vue';
 import { useStore } from 'vuex';
 import PlotlyView from '@/components/explorer/PlotlyView.vue';
+import { blankTabNote } from '@/composables/useDynamfitShiftSource';
 import TableComponent from '@/components/explorer/TableComponent.vue';
 import { downloadCsv, toCsvBaseName } from '@/composables/useCsvDownload';
 
@@ -211,6 +197,29 @@ const onTempTab = computed(() => ['tab-temp-new', 'tab-temp'].includes(activeTab
 const onShiftTab = computed(() => activeTab.value === 'tab-shift');
 
 const dynamfit = computed(() => store.getters['explorer/dynamfit']);
+
+const blankNote = computed(() => {
+  const domain = isTempData.value ? 'temperature' : isFrequencyData.value ? 'frequency' : null;
+  if (!domain) return null;
+  let tab: 'shift' | 'frequency' | 'temperature';
+  let built: boolean;
+  if (onShiftTab.value) {
+    [tab, built] = ['shift', shiftChartBuilt.value];
+  } else if (onFreqTab.value) {
+    [tab, built] = ['frequency', freqChartsBuilt.value];
+  } else if (onTempTab.value) {
+    [tab, built] = ['temperature', tempChartsBuilt.value];
+  } else {
+    return null;
+  }
+  return blankTabNote({
+    domain,
+    tab,
+    transformMethod: store.getters['explorer/getDynamfitTransformMethod'],
+    shiftFile: store.getters['explorer/getDynamfitManualFile'],
+    built
+  });
+});
 const fileUpload = computed(() => dynamfit.value?.fileUpload || '');
 
 // Name exports after whatever the user recognises the dataset as, not after

@@ -70,3 +70,39 @@ export function buildShiftTransformFields (
   if (shiftFile) fields.shift_reference_file = shiftFile;
   return fields;
 }
+
+export type ResultTab = ShiftDomain | 'shift';
+
+export interface BlankTabInputs {
+  domain: ShiftDomain;
+  tab: ResultTab;
+  transformMethod: 'none' | ShiftSource;
+  shiftFile?: string | null;
+  built: boolean;
+}
+
+// Say what a blank result tab still needs: ω-T ticked, a shift factor
+// source that can run, or an Update. Null when the tab has nothing missing.
+export function blankTabNote (inputs: BlankTabInputs): string | null {
+  const { domain, tab, transformMethod, built } = inputs;
+  if (built || tab === domain) return null;
+  const purpose =
+    tab === 'shift'
+      ? 'see the shift factors applied to this data'
+      : domain === 'temperature'
+        ? 'compute the frequency response from this temperature data'
+        : 'compute the temperature response from this frequency data';
+  if (transformMethod === 'none') {
+    return domain === 'temperature'
+      ? `Check ω-T Transformation in the settings panel to ${purpose}.`
+      : 'Check ω-T Transformation and upload a shift-factor file to ' +
+          `${purpose}.`;
+  }
+  const source = shiftSourceForDomain(transformMethod, domain);
+  if (source === 'manual' && !inputs.shiftFile) {
+    return domain === 'temperature'
+      ? `Upload a shift-factor file, or choose Booij–Thoone, to ${purpose}.`
+      : `Upload a shift-factor file to ${purpose}.`;
+  }
+  return `Press Update to ${purpose}.`;
+}
