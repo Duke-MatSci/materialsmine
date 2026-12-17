@@ -40,13 +40,10 @@ export default {
   dynamfit(state: ExplorerState): ExplorerState['dynamfit'] {
     return state.dynamfit;
   },
-  getDynamfitTransformMethod(state: ExplorerState): 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT' {
+  getDynamfitTransformMethod(state: ExplorerState): 'none' | 'BT' | 'manual' {
     return state.dynamfitTransformMethod;
   },
   getDynamfitManualFile(state: ExplorerState): string {
     return state.dynamfitManualFile;
-  },
-  getDynamfitShiftCoefficients(state: ExplorerState): ExplorerState['dynamfitShiftCoefficients'] {
-    return state.dynamfitShiftCoefficients;
   },
 };

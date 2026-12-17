@@ -876,7 +876,6 @@ const resetAll = async (): Promise<void> => {
   relativeError.value = percentToFraction(RELATIVE_ERROR_DEFAULT_PERCENT);
   errorScale.value = ERROR_SCALE_DEFAULT;
   store.commit('explorer/setDynamfitManualFile', '');
-  store.commit('explorer/resetDynamfitShiftCoefficients');
   cTtspApplied.value = false;
   cShiftSourceOpen.value = true;
   cFormatOpen.value = false;
@@ -917,7 +916,7 @@ const applyDefaultPronyTerms = (fileText: string): void => {
 };
 
 // Clear everything inside the ω-T segment — source, reference temperature,
-// estimate flag, shift file, stored fit results — without touching the checkbox
+// estimate flag, shift file — without touching the checkbox
 // itself. skipTtspWatchers marks the writes as programmatic, keeping the
 // transformMethod watcher's cascade (and the Update link) from firing over
 // a reset.
@@ -929,7 +928,6 @@ const resetTtspSegment = (): void => {
   cTtspApplied.value = false;
   cShiftSourceOpen.value = true;
   store.commit('explorer/setDynamfitManualFile', '');
-  store.commit('explorer/resetDynamfitShiftCoefficients');
   // Release only after the watcher queue for this batch has flushed.
   nextTick(() => {
     skipTtspWatchers.value = false;
@@ -1044,7 +1042,6 @@ const clearDynamfitData = (): void => {
   store.commit('explorer/resetDynamfit');
   store.commit('explorer/resetDynamfitData');
   store.commit('explorer/setDynamfitManualFile', '');
-  store.commit('explorer/resetDynamfitShiftCoefficients');
 };
 
 // `fromUpdate` says the user hit the Update button, as opposed to one of the
@@ -1283,11 +1280,8 @@ const goToPage = async (page: number): Promise<void> => {
 watch(transformMethod, (newValue) => {
   store.commit(
     'explorer/setDynamfitTransformMethod',
-    (newValue || 'none') as 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT'
+    (newValue || 'none') as 'none' | 'BT' | 'manual'
   );
-  if (!skipTtspWatchers.value) {
-    store.commit('explorer/resetDynamfitShiftCoefficients');
-  }
   if (newValue) updateBtn.value = true;
 });
 

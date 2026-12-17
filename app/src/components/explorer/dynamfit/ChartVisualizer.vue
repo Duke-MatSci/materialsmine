@@ -62,22 +62,6 @@
             Download Coefficients
           </button>
         </md-tab>
-        <md-tab id="tab-shift-coeff" md-label="Shift Coeff">
-          <!-- Insertion order is the meaningful order here (method, anchors,
-               coefficients, offset, misfit) — no sortBy on purpose. -->
-          <TableComponent
-            :tableData="shiftCoefficientRows"
-            emptyState="No Shift Coefficients Fitted"
-          />
-
-          <button
-            class="md-button btn btn--primary u--b-rad"
-            :disabled="!shiftCoefficientRows.length"
-            @click="downloadCsv(shiftCoefficientRows, shiftCoeffCsvName)"
-          >
-            Download Shift Coefficients
-          </button>
-        </md-tab>
       </md-tabs>
     </div>
 
@@ -146,7 +130,6 @@ import { useStore } from 'vuex';
 import PlotlyView from '@/components/explorer/PlotlyView.vue';
 import TableComponent from '@/components/explorer/TableComponent.vue';
 import { downloadCsv, toCsvBaseName } from '@/composables/useCsvDownload';
-import { buildShiftCoefficientRows } from '@/composables/useDynamfitShift';
 
 defineOptions({
   name: 'ChartVisualizer',
@@ -203,22 +186,6 @@ const shiftTable = computed<Record<string, unknown>[]>(
   () => store.state.explorer.dynamfitData?.['shift-table'] ?? []
 );
 
-// Fitted shift coefficients as parameter/value rows. A lone transform_method
-// row means nothing has been fitted — collapse that to empty so the tab shows
-// its empty state and the download button disables.
-//
-// The heading row names the model that produced these numbers, not the selected
-// transform: manual mode fits a WLF or hybrid curve to the uploaded table, so
-// 'manual' over a set of C1/C2/Ea/TC rows would misattribute them.
-const shiftCoefficientRows = computed<{ parameter: string; value: string | number }[]>(() => {
-  const coefficients = store.getters['explorer/getDynamfitShiftCoefficients'];
-  const rows = buildShiftCoefficientRows(
-    coefficients.model || transformMethod.value || 'none',
-    coefficients
-  );
-  return rows.length > 1 ? rows : [];
-});
-
 const isFrequencyData = computed(() => {
   return dynamfitDomain.value === 'frequency' && dynamfitData.value['complex-chart'];
 });
@@ -255,7 +222,6 @@ const csvBaseName = computed<string>(() =>
 const uploadCsvName = computed(() => `${csvBaseName.value}_data.csv`);
 const pronyCsvName = computed(() => `${csvBaseName.value}_prony.csv`);
 const shiftCsvName = computed(() => `${csvBaseName.value}_shift_factors.csv`);
-const shiftCoeffCsvName = computed(() => `${csvBaseName.value}_shift_coefficients.csv`);
 
 const controlledTab = ref(dynamfitDomain.value === 'frequency' ? 'tab-home' : 'tab-temp-new');
 
@@ -263,8 +229,6 @@ const onTabChanged = (tabId: string): void => {
   activeTab.value = tabId;
   controlledTab.value = tabId;
 };
-
-const transformMethod = computed(() => store.getters['explorer/getDynamfitTransformMethod']);
 
 watch(dynamfitData, (newVal, oldVal) => {
   const wasEmpty = !oldVal || !Object.keys(oldVal).length;

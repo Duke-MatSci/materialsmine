@@ -91,29 +91,11 @@ export default {
   },
   setDynamfitTransformMethod(
     state: ExplorerState,
-    payload: 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT'
+    payload: 'none' | 'BT' | 'manual'
   ): void {
     state.dynamfitTransformMethod = payload;
   },
   setDynamfitManualFile(state: ExplorerState, payload: string): void {
     state.dynamfitManualFile = payload;
-  },
-  setDynamfitShiftCoefficients(
-    state: ExplorerState,
-    payload: ExplorerState['dynamfitShiftCoefficients']
-  ): void {
-    state.dynamfitShiftCoefficients = payload;
-  },
-  resetDynamfitShiftCoefficients(state: ExplorerState): void {
-    state.dynamfitShiftCoefficients = {
-      C1: null,
-      C2: null,
-      Tg: null,
-      Ea: null,
-      TC: null,
-      a_T_ref: null,
-      chi2_reduced: null,
-      model: null,
-    };
   },
 };
