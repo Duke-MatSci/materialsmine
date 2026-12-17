@@ -1,6 +1,6 @@
 """
 End-to-end route tests: real fixture files on disk + the real optimizer, with
-NO mocking of upload_init, check_file_exists, or the fit functions. These are
+NO mocking of upload_init, check_file_exists, or the Prony fit. These are
 the slowest Tri-VE tests — they run the actual SciPy optimizer to
 convergence and JSON-serialize the full response a client would receive.
 
@@ -13,22 +13,6 @@ Config.FILES_DIRECTORY is pointed at the checked-in files/ directory and
 restored in tearDownClass.
 
     python -m unittest tests.trive.test_routes_e2e
-
-WLF calibration (agilus30 20C): both C1 and C2 fitted freely from defaults.
-The data spans T down to -30 °C (50 °C below T_ref=20), which previously
-caused a 10**exponent overflow in the optimizer (ValueError → HTTP 400) with
-the default UNIVERSAL_WLF_C2=51.6 initial guess. The pole-avoidance fix uses
-an analytic log10(a_T) model so overflow can't propagate as an exception, and
-enforces C2 >= c2_min throughout. a_T_ref is co-fitted here too and must be
-applied when reconstructing: this file IS referenced to 20 °C, but the offset
-is still free (a_T_ref ≈ 2.17), because the WLF form fits the whole table
-better when it is not nailed to that one point. Observed log10-RMSE ≈ 0.364,
-down from 0.437 when the curve was anchored (threshold: 0.45).
-
-Hybrid calibration (VeroCyan 80C): all three parameters (C1, C2, Ea) fitted
-freely from defaults; a_T_ref (the vertical reference offset) is co-fitted and
-must be applied when reconstructing (the VeroCyan data is not referenced to TC,
-a_T_ref ≈ 9.07). Observed log10-RMSE ≈ 0.704 (threshold: 1.0).
 """
 import unittest
 import os
@@ -47,7 +31,6 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.
 from app.trive import RELATIVE_ERROR_DEFAULT, SMOOTHNESS_DEFAULT
 from app.trive.fit import smooth_prony_fit
 from app.trive.prony import prony_terms_for_span
-from app.trive.shift import wlf_shift, hybrid_shift
 from app.trive.calibration import estimate_tg, peak_edge_warning
 from app.trive.tts import tts_frequency_to_temperature_V2
 from app.config import Config
@@ -58,319 +41,6 @@ from ._route_helpers import make_app, make_token
 from ._figure_lines import (
     facet_axes, names_number, trace_x, vertical_lines,
 )
-from ._tc_scan import assert_search_properties
-
-
-class TestFitShiftCoefficientsEndToEnd(unittest.TestCase):
-    """
-    E2E tests for POST /tri-ve/fit-shift/.
-
-    Real files on disk, real optimizer — no mocking of upload_init, check_file_exists,
-    or the fit functions.  Config.FILES_DIRECTORY is pointed at the checked-in
-    files/ directory and restored in tearDownClass.
-    """
-
-    _orig_files_dir = None
-
-    @classmethod
-    def setUpClass(cls):
-        cls._orig_files_dir = Config.FILES_DIRECTORY
-        Config.FILES_DIRECTORY = TRIVE_FILES_DIR
-        Config.SECRET_KEY = 'test-secret'
-        cls.app = make_app()
-        cls.client = cls.app.test_client()
-        cls.token = make_token()
-        cls.headers = {
-            'Authorization': f'Bearer {cls.token}',
-            'Content-Type': 'application/json',
-        }
-
-    @classmethod
-    def tearDownClass(cls):
-        Config.FILES_DIRECTORY = cls._orig_files_dir
-
-    def _post(self, body):
-        return self.client.post(
-            '/tri-ve/fit-shift/',
-            data=json.dumps(body),
-            headers=self.headers,
-        )
-
-    def test_wlf_e2e_converges_and_fit_is_accurate(self):
-        """
-        WLF fit on agilus30 shift data (T_ref=20 °C), BOTH C1 and C2 free.
-
-        This is the direct regression test for the pole-avoidance fix.  Before
-        the fix, the default UNIVERSAL_WLF_C2=51.6 initial guess produced a
-        10**exponent overflow on data spanning T down to -30 °C, causing a
-        ValueError → HTTP 400.  The fix applies an analytic log10(a_T) model
-        with a C2 lower bound, so the optimizer can start from the universal
-        defaults and converge.  Observed log10-RMSE ≈ 0.437 (threshold: 0.55).
-        """
-        body = {
-            'shift_file_name': 'agilus30 (8) shift factors 20C clean.txt',
-            'transform_method': 'WLF',
-            'Tg': 20.0,
-            # No C1 or C2 — both are freely fitted from UNIVERSAL_WLF_* defaults
-        }
-        resp = self._post(body)
-        self.assertEqual(resp.status_code, 200)
-
-        result = json.loads(resp.data)
-        self.assertEqual(result['transform_method'], 'WLF')
-        self.assertIsNone(result['Ea'])
-        self.assertIsNone(result['TC'])
-
-        C1 = result['C1']
-        C2 = result['C2']
-        # Co-fitted vertical offset. Free even though this file is referenced
-        # to T_ref, so it lands near 2.17 rather than exactly 1 — the fit
-        # trades the anchor point for a better match across the whole table.
-        a_T_ref = result['a_T_ref']
-        self.assertTrue(np.isfinite(a_T_ref) and a_T_ref > 0,
-                        f"Expected finite positive a_T_ref, got {a_T_ref}")
-        self.assertTrue(np.isfinite(C1) and C1 > 0, f"Expected finite positive C1, got {C1}")
-        self.assertTrue(np.isfinite(C2) and C2 > 0, f"Expected finite positive C2, got {C2}")
-
-        # RMSE check: load real data and reconstruct with fitted coefficients,
-        # applying the surfaced a_T_ref as a consumer would. Both-free observed
-        # RMSE ≈ 0.364; threshold 0.45 allows optimizer variance without
-        # masking a regression to a grossly wrong solution.
-        shift_data = upload_init('agilus30 (8) shift factors 20C clean.txt', 'shift')
-        T = np.asarray(shift_data['Temperature'], dtype=float)
-        a_T = np.asarray(shift_data['a_T'], dtype=float)
-        reconstructed = wlf_shift(T, 20.0, C1, C2, a_T_ref)
-        log_rmse = np.sqrt(np.mean((np.log10(reconstructed) - np.log10(a_T)) ** 2))
-        self.assertLess(log_rmse, 0.45,
-                        f"WLF log10-RMSE {log_rmse:.4f} exceeds 0.45 — fit likely diverged")
-
-        # chi2_reduced must agree with the reconstruction above: with no Error
-        # column sigma is one decade, so chi2/nu == RMSE² · n/(n − 3) — three
-        # free parameters now, C1, C2 and the offset. Observed ≈ 0.155.
-        chi2 = result['chi2_reduced']
-        n = len(T)
-        self.assertAlmostEqual(chi2, log_rmse ** 2 * n / (n - 3), places=10)
-
-    def test_hybrid_e2e_converges_and_fit_is_accurate(self):
-        """
-        Hybrid Arrhenius/WLF fit on VeroCyan shift data (T_C=80 °C).
-
-        All three parameters (C1, C2, Ea) are fitted freely from default initial
-        guesses — no body-level C1/C2/Ea, so the optimizer is fully exercised.
-        The route must return 200 with finite positive C1, C2, and Ea; Tg must
-        be null; reconstructed shift factors must agree with the data in log10 space.
-        """
-        body = {
-            'shift_file_name': 'VeroCyan (5) shift factors 80C clean.txt',
-            'transform_method': 'hybrid',
-            'TC': 80.0,
-            # No C1, C2, Ea — all three are freely fitted
-        }
-        resp = self._post(body)
-        self.assertEqual(resp.status_code, 200)
-
-        result = json.loads(resp.data)
-        self.assertEqual(result['transform_method'], 'hybrid')
-        self.assertIsNone(result['Tg'])
-
-        C1 = result['C1']
-        C2 = result['C2']
-        Ea = result['Ea']
-        for name, val in [('C1', C1), ('C2', C2), ('Ea', Ea)]:
-            self.assertTrue(np.isfinite(val) and val > 0,
-                            f"Expected finite positive {name}, got {val}")
-
-        # The route now surfaces the co-fit vertical reference offset; the VeroCyan
-        # data is not referenced to TC, so a_T_ref must be finite, positive, ≠ 1.
-        a_T_ref = result['a_T_ref']
-        self.assertTrue(np.isfinite(a_T_ref) and a_T_ref > 0,
-                        f"Expected finite positive a_T_ref, got {a_T_ref}")
-
-        # RMSE check: observed RMSE ≈ 0.844; threshold 1.0 is meaningful without
-        # being so tight that minor optimizer variance causes flakiness.
-        shift_data = upload_init('VeroCyan (5) shift factors 80C clean.txt', 'shift')
-        T = np.asarray(shift_data['Temperature'], dtype=float)
-        a_T = np.asarray(shift_data['a_T'], dtype=float)
-        # Reconstruct using the surfaced a_T_ref a consumer would apply.
-        unscaled = hybrid_shift(T, 80.0, C1, C2, Ea)
-        reconstructed = a_T_ref * unscaled
-        log_rmse = np.sqrt(np.mean((np.log10(reconstructed) - np.log10(a_T)) ** 2))
-        self.assertLess(log_rmse, 1.0,
-                        f"Hybrid log10-RMSE {log_rmse:.4f} exceeds 1.0 — fit likely diverged")
-
-        # chi2_reduced consistency, as in the WLF test but with 4 free
-        # parameters (C1, C2, Ea, and the always-free a_T_ref). Observed ≈ 0.59.
-        chi2 = result['chi2_reduced']
-        n = len(T)
-        self.assertAlmostEqual(chi2, log_rmse ** 2 * n / (n - 4), places=10)
-
-    def test_hybrid_e2e_in_range_free_Ea_result_does_not_move(self):
-        """
-        VeroCyan at T_C=80 °C has its free Ea optimum well inside
-        [100, 400] kJ/mol, so the Ea bounds leave the stored result alone.
-        """
-        resp = self._post({
-            'shift_file_name': 'VeroCyan (5) shift factors 80C clean.txt',
-            'transform_method': 'hybrid',
-            'TC': 80.0,
-        })
-        self.assertEqual(resp.status_code, 200)
-        result = json.loads(resp.data)
-        np.testing.assert_allclose(
-            [result[k] for k in ('C1', 'C2', 'Ea', 'a_T_ref', 'chi2_reduced')],
-            [6.52281, 17.67855, 268.37107, 9.06991, 0.58959],
-            rtol=1e-4,
-        )
-
-    def test_hybrid_e2e_out_of_range_Ea_in_body_is_held_exactly(self):
-        """An Ea in the body is fixed, not optimized, so the bounds pass it."""
-        resp = self._post({
-            'shift_file_name': 'VeroCyan (5) shift factors 80C clean.txt',
-            'transform_method': 'hybrid',
-            'TC': 80.0,
-            'Ea': 80.0,
-        })
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(json.loads(resp.data)['Ea'], 80.0)
-
-    def _real_table(self, file_name):
-        shift_data = upload_init(file_name, 'shift')
-        return (np.asarray(shift_data['Temperature'], dtype=float),
-                np.asarray(shift_data['a_T'], dtype=float))
-
-    def _post_without_tc(self, file_name, **body):
-        return self._post({
-            'shift_file_name': file_name,
-            'transform_method': 'hybrid',
-            **body,
-        })
-
-    @staticmethod
-    def _searched(result):
-        return tuple(result[k] for k in (
-            'TC', 'C1', 'C2', 'Ea', 'a_T_ref', 'chi2_reduced'))
-
-    def _write_table(self, name, rows):
-        path = os.path.join(TRIVE_FILES_DIR, name)
-        np.savetxt(path, rows, delimiter='\t')
-        self.addCleanup(os.remove, path)
-
-    def test_hybrid_e2e_without_tc_searches_the_real_tables(self):
-        """
-        Hybrid with no TC on either real table answers with a chosen TC: no
-        exact value is pinned, since chi-squared against Tc on real data is
-        not known to have a single minimum, only that the choice lies between
-        the best candidate's grid neighbours and scores no worse than it.
-        """
-        for name in ('VeroCyan (5) shift factors 80C clean.txt',
-                     'agilus30 (8) shift factors 20C clean.txt'):
-            with self.subTest(file=name):
-                resp = self._post_without_tc(name)
-                self.assertEqual(resp.status_code, 200)
-                result = json.loads(resp.data)
-                self.assertEqual(set(result), {
-                    'transform_method', 'Tg', 'C1', 'C2', 'Ea', 'TC',
-                    'a_T_ref', 'chi2_reduced'})
-                self.assertEqual(result['transform_method'], 'hybrid')
-                self.assertIsNone(result['Tg'])
-                T, a_T = self._real_table(name)
-                assert_search_properties(self, T, a_T, self._searched(result))
-
-    def test_hybrid_e2e_without_tc_holds_values_in_the_body(self):
-        """A value in the body is held through the search, an Ea outside the
-        free-Ea range included, and takes a free parameter off chi2_reduced."""
-        name = 'agilus30 (8) shift factors 20C clean.txt'
-        T, a_T = self._real_table(name)
-        for body, hold in (
-                ({'Ea': 60.0}, {'Ea': 60.0, 'fix_Ea': True}),
-                ({'C1': 14.0, 'C2': 45.0},
-                 {'C1': 14.0, 'C2': 45.0, 'fix_C1': True, 'fix_C2': True})):
-            with self.subTest(body=body):
-                resp = self._post_without_tc(name, **body)
-                self.assertEqual(resp.status_code, 200)
-                assert_search_properties(
-                    self, T, a_T, self._searched(json.loads(resp.data)), **hold)
-
-    def test_hybrid_e2e_without_tc_refines_away_from_the_second_best(self):
-        """A noiseless true Tc of 27.3 sits below the best temperature, 28,
-        whose second best, 30, is above it: the answer is the true Tc."""
-        name = '_tmp_shift_tc_below_best.txt'
-        T = np.array([-20.0, -10.0, 0.0, 15.0, 28.0, 30.0, 40.0, 50.0, 60.0,
-                      70.0, 80.0, 90.0])
-        a_T = hybrid_shift(T, 27.3, 14.0, 45.0, 120.0)
-        self._write_table(name, np.column_stack((T, a_T)))
-        resp = self._post_without_tc(name)
-        self.assertEqual(resp.status_code, 200)
-        result = json.loads(resp.data)
-        self.assertAlmostEqual(result['TC'], 27.3, delta=0.1)
-        assert_search_properties(self, T, a_T, self._searched(result))
-
-    def test_hybrid_e2e_without_tc_on_four_rows_fits_at_the_only_candidate(self):
-        name = '_tmp_shift_four_rows.txt'
-        self._write_table(name, [[0.0, 3.0], [10.0, 2.0], [20.0, 1.0],
-                                 [30.0, 0.5]])
-        resp = self._post_without_tc(name)
-        self.assertEqual(resp.status_code, 200)
-        result = json.loads(resp.data)
-        self.assertEqual(result['TC'], 10.0)
-        self.assertIsNone(result['chi2_reduced'])
-
-    def test_hybrid_e2e_without_tc_on_three_rows_returns_400_for_the_search(self):
-        """The refusal is the search's: Tc is no longer a required input."""
-        name = '_tmp_shift_three_rows.txt'
-        self._write_table(name, [[0.0, 3.0], [10.0, 1.0], [20.0, 0.5]])
-        resp = self._post_without_tc(name)
-        self.assertEqual(resp.status_code, 400)
-        message = json.loads(resp.data)['message']
-        self.assertTrue(message)
-        self.assertNotIn('Tc is required', message)
-
-    def test_hybrid_e2e_without_tc_on_one_row_keeps_the_upload_400(self):
-        name = '_tmp_shift_one_row.txt'
-        self._write_table(name, [[0.0, 3.0]])
-        self.assertEqual(self._post_without_tc(name).status_code, 400)
-
-    def test_hybrid_e2e_without_tc_on_duplicate_temperatures_stays_500(self):
-        """An assertion in the fit is not a failed candidate; tied tables stay
-        the 500 they are when a TC is supplied."""
-        name = '_tmp_shift_duplicate_T.txt'
-        rows = [[0.0, 9.0], [0.0, 8.0], [10.0, 4.0], [20.0, 1.0],
-                [30.0, 0.5], [40.0, 0.25], [50.0, 0.1]]
-        self._write_table(name, rows)
-        self.assertEqual(
-            self._post_without_tc(name, TC=20.0).status_code, 500)
-        self.assertEqual(self._post_without_tc(name).status_code, 500)
-
-    def test_wlf_e2e_error_column_weights_fit_and_chi2(self):
-        """
-        A 3-column shift file (Temperature, a_T, Error) must reach the fit as
-        sigma weights: scaling every Error by 2 leaves the coefficients
-        untouched (uniform weights can't move the optimum) but divides
-        chi2_reduced by 4. No 3-column fixture is checked in, so write
-        tempfiles beside the real ones (pattern: TestExtractRouteErrorColumns).
-        """
-        shift_data = upload_init('agilus30 (8) shift factors 20C clean.txt', 'shift')
-        T = np.asarray(shift_data['Temperature'], dtype=float)
-        a_T = np.asarray(shift_data['a_T'], dtype=float)
-        results = {}
-        for scale in (1.0, 2.0):
-            err = 0.1 * a_T * scale  # 10% (then 20%) relative error on a_T
-            name = f'_tmp_shift_with_error_x{scale:g}.txt'
-            path = os.path.join(TRIVE_FILES_DIR, name)
-            np.savetxt(path, np.column_stack([T, a_T, err]), delimiter='\t')
-            self.addCleanup(os.remove, path)
-            resp = self._post({
-                'shift_file_name': name,
-                'transform_method': 'WLF',
-                'Tg': 20.0,
-            })
-            self.assertEqual(resp.status_code, 200)
-            results[scale] = json.loads(resp.data)
-        self.assertAlmostEqual(results[1.0]['C1'], results[2.0]['C1'], places=6)
-        self.assertAlmostEqual(results[1.0]['C2'], results[2.0]['C2'], places=6)
-        self.assertAlmostEqual(
-            results[1.0]['chi2_reduced'] / results[2.0]['chi2_reduced'],
-            4.0, places=6)
 
 
 class TestExtractRoute(unittest.TestCase):
@@ -438,8 +108,7 @@ class TestExtractRoute(unittest.TestCase):
         for key in ('complex-chart', 'complex-tand-chart', 'relaxation-chart',
                     'relaxation-spectrum-chart', 'complex-temp-chart',
                     'temp-tand-chart', 'shift-chart', 'shift-table',
-                    'mytable', 'upload-data',
-                    'C1', 'C2', 'Tg', 'Ea', 'TC', 'warnings'):
+                    'mytable', 'upload-data', 'Tg', 'warnings'):
             self.assertIn(key, response)
 
     def test_max_prony_is_a_json_integer(self):
@@ -619,14 +288,38 @@ class TestExtractRoute(unittest.TestCase):
 
     def test_frequency_peak_estimation_returns_400(self):
         """
-        Tg/TC estimation is temperature-domain only: a master curve's tan-δ
-        and E-loss peaks are frequencies, and reading one off as a °C value
-        was a unit error. The client no longer offers the checkboxes for
-        frequency data; the route refuses them with a units message.
+        Tg estimation is temperature-domain only: a master curve's tan-δ
+        peaks are frequencies, and reading one off as a °C value was a unit
+        error. The client no longer offers the checkbox for frequency data;
+        the route refuses it with a units message.
         """
-        resp = self._post(self._freq_body(Tg_estimate=True, TC_estimate=True))
+        resp = self._post(self._freq_body(Tg_estimate=True))
         self.assertEqual(resp.status_code, 400, resp.data[:400])
         self.assertIn('frequencies, not', json.loads(resp.data)['message'])
+
+    def test_frequency_tg_estimate_refusal_names_only_tg(self):
+        """The frequency-domain refusal of a Tg estimate is about Tg alone:
+        it names no Tc and no shift model."""
+        for method in ('none', 'manual'):
+            with self.subTest(transform_method=method):
+                resp = self._post(self._freq_body(
+                    Tg_estimate=True, transform_method=method,
+                    shift_file_name=self._SHIFT_FILE))
+                self.assertEqual(resp.status_code, 400, resp.data[:400])
+                message = json.loads(resp.data)['message']
+                self.assertIn('frequencies, not', message)
+                self.assertIn('Tg', message)
+                for word in ('Tc', 'WLF', 'hybrid'):
+                    self.assertNotIn(word, message)
+
+    def test_frequency_tc_estimate_alone_is_ignored(self):
+        """TC_estimate is not read: on a master curve it is a 200 with the
+        same response as a request without it."""
+        bare = self._post(self._freq_body())
+        flagged = self._post(self._freq_body(TC_estimate=True))
+        self.assertEqual(flagged.status_code, 200, flagged.data[:400])
+        self.assertEqual(json.loads(flagged.data)['response'],
+                         json.loads(bare.data)['response'])
 
     # ------------------------------------------------------------------
     # Validation short-circuits (do not reach response serialization)
@@ -645,7 +338,7 @@ class TestExtractRoute(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
 
     # ------------------------------------------------------------------
-    # Frequency→temperature manual / WLF shift conversion (viz-only path)
+    # Frequency→temperature shift-file conversion (viz-only path)
     # ------------------------------------------------------------------
 
     _SHIFT_FILE = 'agilus30 (8) shift factors 20C clean.txt'
@@ -677,43 +370,6 @@ class TestExtractRoute(unittest.TestCase):
         self.assertEqual(len(table), len(shift_rows['a_T']))
         self.assertEqual(list(table[0]), ['Temperature', 'a_T'])
 
-    def test_frequency_wlf_with_shift_file_draws_fit_curve_and_stamp(self):
-        """
-        WLF + shift file + a passed-through chi2 must yield both traces and
-        the misfit stamp — the full display path a client exercises after
-        /fit-shift/.
-        """
-        resp = self._post(self._freq_body(
-            transform_method='WLF', Tg=20, C1=17.44, C2=51.6,
-            shift_file_name=self._SHIFT_FILE, chi2_reduced=0.25,
-        ))
-        self.assertEqual(resp.status_code, 200, resp.data[:400])
-        response = json.loads(resp.data)['response']
-        names = {t.get('name') for t in response['shift-chart']['data']}
-        self.assertEqual(names, {'Experiment', 'WLF fit'})
-        notices = [a['text'] for a
-                   in response['shift-chart']['layout'].get('annotations', [])
-                   if a.get('name') == 'figure-notice']
-        self.assertEqual(notices, ['misfit (χ²/ν) = 0.25 | lower is better'])
-
-    def test_wlf_estimated_with_shift_reference_draws_markers(self):
-        """
-        The WLF/hybrid comparison case: shift_reference_file puts the measured
-        points on the shift figure while the transform still runs from the
-        model (the temp view must match the same request without the
-        reference, byte for byte).
-        """
-        base = self._freq_body(transform_method='WLF', Tg=20, C1=17.44, C2=51.6)
-        with_ref = self._post({**base, 'shift_reference_file': self._SHIFT_FILE})
-        without = self._post(base)
-        self.assertEqual(with_ref.status_code, 200, with_ref.data[:400])
-        response = json.loads(with_ref.data)['response']
-        names = {t.get('name') for t in response['shift-chart']['data']}
-        self.assertEqual(names, {'Experiment', 'WLF fit'})
-        self.assertEqual(
-            response['complex-temp-chart'],
-            json.loads(without.data)['response']['complex-temp-chart'])
-
     def test_frequency_no_transform_shift_chart_is_empty(self):
         resp = self._post(self._freq_body())
         self.assertEqual(resp.status_code, 200, resp.data[:400])
@@ -721,25 +377,25 @@ class TestExtractRoute(unittest.TestCase):
         self.assertEqual(response['shift-chart'].get('data', []), [])
         self.assertEqual(response['shift-table'], [])
 
-    def test_frequency_WLF_with_shift_params_returns_200(self):
-        resp = self._post(self._freq_body(
-            transform_method='WLF', Tg=20, C1=17.44, C2=51.6,
-            shift_file_name=self._SHIFT_FILE,
-        ))
-        self.assertEqual(resp.status_code, 200, resp.data[:400])
-
-    def test_frequency_manual_temp_view_differs_from_typed_wlf(self):
-        manual = json.loads(self._post(self._freq_body(
+    def test_frequency_manual_temp_view_follows_the_shift_file(self):
+        """The temperature view's points sit at the temperatures the shift
+        file inverts the master curve's frequencies to."""
+        response = json.loads(self._post(self._freq_body(
             transform_method='manual', shift_file_name=self._SHIFT_FILE,
-        )).data)['response']['complex-temp-chart']
-        wlf = json.loads(self._post(self._freq_body(
-            transform_method='WLF', Tg=20.0, C1=17.44, C2=51.6,
-        )).data)['response']['complex-temp-chart']
-        # A real shift file must move the temperature axis off a plain WLF
-        # evaluation (i.e. the manual mapping actually reached the figure).
-        self.assertNotEqual(
-            json.dumps(manual, sort_keys=True), json.dumps(wlf, sort_keys=True),
-        )
+        )).data)['response']
+        upload = upload_init(self._FREQ_FILE, 'frequency')
+        master = pd.DataFrame({'Frequency': upload['Frequency'],
+                               "E'": upload['E Storage'],
+                               "E''": upload['E Loss']})
+        expected = tts_frequency_to_temperature_V2(
+            master, 'manual',
+            shiftData=upload_init(self._SHIFT_FILE, 'shift'))
+        (trace,) = [t for t in response['complex-temp-chart']['data']
+                    if t.get('name') == 'Experiment'
+                    and (t.get('xaxis') or 'x') == 'x']
+        np.testing.assert_allclose(
+            np.unique(trace_x(trace)),
+            np.unique(expected['Temperature'].to_numpy()), rtol=1e-9)
 
     # ------------------------------------------------------------------
     # Transform is opt-in: no request → no temperature figures
@@ -753,8 +409,8 @@ class TestExtractRoute(unittest.TestCase):
 
     def test_frequency_without_transform_method_returns_empty_temp_charts(self):
         # The bug this guards: an omitted transform_method used to default to
-        # 'hybrid' server-side, so a plain frequency upload came back with
-        # temperature figures built from UNIVERSAL_WLF_* at VIS_REF_TEMPERATURE_C.
+        # a real model server-side, so a plain frequency upload came back with
+        # temperature figures it never asked for.
         temp, tand = self._temp_chart_traces(self._freq_body())
         self.assertEqual(temp, [])
         self.assertEqual(tand, [])
@@ -775,110 +431,32 @@ class TestExtractRoute(unittest.TestCase):
         self.assertTrue(response['mytable'])
         self.assertTrue(response['complex-chart']['data'])
 
-    def test_frequency_hybrid_returns_200_with_temp_charts(self):
-        # The inverse hybrid: a typed TC plus estimated C1/C2/Ea builds the
-        # temperature view from a frequency-domain master curve.
-        temp, tand = self._temp_chart_traces(self._freq_body(
-            transform_method='hybrid', TC=20.0,
-            C1_estimate=True, C2_estimate=True, Ea_estimate=True,
-        ))
-        self.assertTrue(temp)
-        self.assertTrue(tand)
-
-    def test_frequency_hybrid_without_TC_returns_400(self):
-        # TC cannot be estimated from a master curve (its E″ peak is a
-        # frequency); the route names the missing anchor.
-        resp = self._post(self._freq_body(
-            transform_method='hybrid',
-            C1_estimate=True, C2_estimate=True, Ea_estimate=True,
-        ))
-        self.assertEqual(resp.status_code, 400, resp.data[:400])
-        self.assertIn('Tc', json.loads(resp.data)['message'])
-
-    def test_frequency_wlf_without_Tg_returns_400(self):
-        resp = self._post(self._freq_body(
-            transform_method='WLF', C1_estimate=True, C2_estimate=True,
-        ))
-        self.assertEqual(resp.status_code, 400, resp.data[:400])
-        self.assertIn('Tg', json.loads(resp.data)['message'])
-
     def test_invalid_transform_method_still_returns_400(self):
         resp = self._post(self._freq_body(transform_method='nope'))
         self.assertEqual(resp.status_code, 400)
 
-
-class TestExtractRouteWlfPoleDrop(unittest.TestCase):
-    """
-    E2E: the bundled VeroCyan ramp at Tg 78.22 with universal WLF constants
-    puts its pole (26.62 C) inside the data. The extract drops the rows past
-    the cold edge (54.36 C), fits the rest, warns, and marks the cutoff.
-    """
-
-    _orig_files_dir = None
-    FILE = 'VeroCyan (5) Temperature Ramp clean.txt'
-    TG, C1, C2 = 78.22, 17.44, 51.6
-    COLD_EDGE = TG - 15.0 * C2 / (C1 + 15.0)
-    N_ROWS = 122
-    N_DROPPED = 68
-
-    @classmethod
-    def setUpClass(cls):
-        cls._orig_files_dir = Config.FILES_DIRECTORY
-        Config.FILES_DIRECTORY = TRIVE_FILES_DIR
-        Config.SECRET_KEY = 'test-secret'
-        client = make_app().test_client()
-        headers = {
-            'Authorization': f'Bearer {make_token()}',
-            'Content-Type': 'application/json',
+    def test_wlf_and_hybrid_return_400_offering_a_shift_factor_file(self):
+        """'WLF' and 'hybrid' are refused in either domain with a 400 that
+        lists 'BT', 'manual' and 'none' and says a model's a_T can be
+        uploaded as a shift-factor file."""
+        bodies = {
+            'frequency': self._freq_body(Tg=20.0),
+            'temperature': {'file_name': 'VeroCyan (5) Temperature Ramp '
+                            'clean.txt', 'domain': 'temperature',
+                            'number_of_prony': 5, 'Tg': 78.22},
         }
-        body = {
-            'file_name': cls.FILE, 'domain': 'temperature',
-            'number_of_prony': 20, 'smoothness': 0.1,
-            'transform_method': 'WLF',
-            'Tg': cls.TG, 'C1': cls.C1, 'C2': cls.C2,
-        }
-        cls.resp = client.post('/tri-ve/extract/', data=json.dumps(body),
-                               headers=headers)
-
-    @classmethod
-    def tearDownClass(cls):
-        Config.FILES_DIRECTORY = cls._orig_files_dir
-
-    def _response(self):
-        self.assertEqual(self.resp.status_code, 200, self.resp.data[:400])
-        return json.loads(self.resp.data)['response']
-
-    def test_ramp_through_the_pole_fits_and_warns(self):
-        """A 200 whose warnings carry one entry naming 68 of 122 rows, the
-        cutoff and the pole Tg - C2."""
-        warnings = self._response()['warnings']
-        self.assertEqual(len(warnings), 1, warnings)
-        text = warnings[0]
-        for value in (self.N_DROPPED, self.N_ROWS, self.COLD_EDGE,
-                      self.TG - self.C2):
-            self.assertTrue(names_number(text, value), (value, text))
-
-    def test_every_chart_marks_the_cutoff_on_every_facet(self):
-        """Temperature and shift charts at the cold edge, frequency charts
-        at 1e15 rad/s, relaxation charts at 1e-15 s."""
-        response = self._response()
-        expected = {
-            'complex-temp-chart': (self.COLD_EDGE, dict(rtol=0, atol=1e-6)),
-            'temp-tand-chart': (self.COLD_EDGE, dict(rtol=0, atol=1e-6)),
-            'shift-chart': (self.COLD_EDGE, dict(rtol=0, atol=1e-6)),
-            'complex-chart': (1e15, dict(rtol=1e-6)),
-            'complex-tand-chart': (1e15, dict(rtol=1e-6)),
-            'relaxation-chart': (1e-15, dict(rtol=1e-6)),
-            'relaxation-spectrum-chart': (1e-15, dict(rtol=1e-6)),
-        }
-        for key, (x, tol) in expected.items():
-            fig = response[key]
-            lines = vertical_lines(fig)
-            for axis in sorted(facet_axes(fig)):
-                with self.subTest(chart=key, axis=axis):
-                    got = [v for a, v in lines if a == axis]
-                    self.assertEqual(len(got), 1, lines)
-                    np.testing.assert_allclose(got, [x], **tol)
+        for method in ('WLF', 'hybrid'):
+            for domain, body in bodies.items():
+                with self.subTest(transform_method=method, domain=domain):
+                    resp = self._post({**body, 'transform_method': method,
+                                       'C1': 17.44, 'C2': 51.6,
+                                       'TC': 80.0, 'Ea': 200.0})
+                    self.assertEqual(resp.status_code, 400,
+                                     resp.data[:400])
+                    message = json.loads(resp.data)['message']
+                    for name in ('BT', 'manual', 'none'):
+                        self.assertRegex(message, rf'\b{name}\b')
+                    self.assertIn('file', message.lower())
 
 
 class TestExtractRouteGridSize(unittest.TestCase):
@@ -891,7 +469,8 @@ class TestExtractRouteGridSize(unittest.TestCase):
 
     _orig_files_dir = None
     FILE = 'VeroCyan (5) Temperature Ramp clean.txt'
-    WLF = {'transform_method': 'WLF', 'Tg': 78.22, 'C1': 17.44, 'C2': 51.6}
+    # Booij–Thoone referred to the ramp's tan delta peak.
+    BT = {'transform_method': 'BT'}
 
     @classmethod
     def setUpClass(cls):
@@ -929,7 +508,7 @@ class TestExtractRouteGridSize(unittest.TestCase):
 
     def _temperature(self, **overrides):
         body = {'file_name': self.FILE, 'domain': 'temperature',
-                'smoothness': 0.0, **self.WLF}
+                'smoothness': 0.0, **self.BT}
         body.update(overrides)
         return body
 
@@ -1170,9 +749,9 @@ class TestPeakEdgeWarning(unittest.TestCase):
 
 class TestExtractRouteEstimateWarnings(unittest.TestCase):
     """
-    E2E: estimated Tg/TC peaks near the temperature edge must ride back in
-    the response's warnings array (and interior peaks must not), through the
-    real route with real files.
+    E2E: an estimated Tg peak near the temperature edge must ride back in
+    the response's warnings array (and an interior peak must not), through
+    the real route with real files.
     """
 
     _orig_files_dir = None
@@ -1225,110 +804,73 @@ class TestExtractRouteEstimateWarnings(unittest.TestCase):
         return body
 
     def test_edge_peak_estimates_warn(self):
-        # Peak at 2 °C — within 5° of the cold edge. WLF with estimated Tg
-        # still transforms fine (the pole Tg - C2 sits below the data), so the
-        # request succeeds AND warns.
+        # Peak at 2 °C — within 5° of the cold edge. Without a transform the
+        # request still estimates Tg, so it succeeds AND warns.
         name = self._write_ramp('edge_bump.tsv', 2)
         resp = self._post(self._temp_body(
-            name, transform_method='WLF',
-            Tg_estimate=True, C1_estimate=True, C2_estimate=True,
+            name, transform_method='none', Tg_estimate=True,
         ))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         warnings = json.loads(resp.data)['response']['warnings']
         self.assertEqual(len(warnings), 1)
         self.assertIn('Tg', warnings[0])
 
-    def test_edge_estimate_warning_precedes_the_wlf_drop_warning(self):
-        # Peak at 78 C: the estimated Tg warns, and with universal C1/C2 the
-        # cold edge sits at 54.1 C, so rows 0..54 (28 of 41) are dropped.
-        name = self._write_ramp('hot_edge_wlf.tsv', 78)
+    def test_edge_estimate_warning_precedes_the_drop_warning(self):
+        # Peak at 78 C: the estimated Tg warns, and a shift file covering
+        # 30-80 C drops rows 0..28 (15 of 41).
+        name = self._write_ramp('hot_edge_table.tsv', 78)
+        table = 'hot_edge_table_shift.tsv'
+        with open(os.path.join(self._tmpdir.name, table), 'w') as f:
+            for T_row, log_a_T in zip(np.arange(30.0, 81.0, 10.0),
+                                      np.linspace(2.0, -2.0, 6)):
+                f.write(f'{T_row:.1f}\t{10.0 ** log_a_T:.6e}\n')
         resp = self._post(self._temp_body(
-            name, transform_method='WLF',
-            Tg_estimate=True, C1_estimate=True, C2_estimate=True,
+            name, transform_method='manual', shift_file_name=table,
+            Tg_estimate=True,
         ))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         warnings = json.loads(resp.data)['response']['warnings']
         self.assertEqual(len(warnings), 2, warnings)
         self.assertTrue(warnings[0].startswith('Estimated Tg'), warnings)
-        self.assertTrue(names_number(warnings[1], 28), warnings)
+        self.assertTrue(names_number(warnings[1], 15), warnings)
         self.assertTrue(names_number(warnings[1], 41), warnings)
 
-    def test_both_estimates_near_edge_warn_twice(self):
-        # Peak at 78 °C — within 5° of the hot edge; Tg and TC both estimate
-        # to it. Hybrid keeps the transform well-defined at that TC.
-        name = self._write_ramp('hot_edge_bump.tsv', 78)
-        resp = self._post(self._temp_body(
-            name, transform_method='hybrid', Ea=200.0,
-            Tg_estimate=True, TC_estimate=True,
-            C1_estimate=True, C2_estimate=True,
-        ))
-        self.assertEqual(resp.status_code, 200, resp.data[:400])
-        warnings = json.loads(resp.data)['response']['warnings']
-        self.assertEqual(len(warnings), 2)
-        self.assertIn('Tg', warnings[0])
-        self.assertIn('Tc', warnings[1])
-
-    def test_estimated_shift_params_echo_serializes(self):
-        # Tg/TC filled by *_estimate are numpy scalars read out of the data
-        # array; the echoed response must still JSON-serialize and carry them
-        # as plain numbers (regression guard against numpy values in the
-        # echoed C1/C2/Tg/Ea/TC).
+    def test_estimated_tg_echo_serializes(self):
+        # Tg filled by Tg_estimate is a numpy scalar read out of the data
+        # array; the echoed response must still JSON-serialize and carry it
+        # as a plain number (regression guard against numpy values in the
+        # echoed Tg).
         name = self._write_ramp('echo_bump.tsv', 40)
         resp = self._post(self._temp_body(
-            name, transform_method='hybrid', Ea=200.0,
-            Tg_estimate=True, TC_estimate=True,
-            C1_estimate=True, C2_estimate=True,
+            name, transform_method='none', Tg_estimate=True,
         ))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         response = json.loads(resp.data)['response']
         self.assertIsInstance(response['Tg'], (int, float))
-        self.assertIsInstance(response['TC'], (int, float))
+        self.assertEqual(response['Tg'], 40.0)
 
     def test_interior_peak_estimates_do_not_warn(self):
-        # Peak at 40 °C — comfortably interior. Hybrid with a typed TC keeps
-        # the estimated Tg out of the transform, isolating the warning logic.
+        # Peak at 40 °C — comfortably interior.
         name = self._write_ramp('interior_bump.tsv', 40)
         resp = self._post(self._temp_body(
-            name, transform_method='hybrid',
-            TC=40.0, Ea=200.0, C1_estimate=True, C2_estimate=True,
-            Tg_estimate=True,
+            name, transform_method='none', Tg_estimate=True,
         ))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         self.assertEqual(json.loads(resp.data)['response']['warnings'], [])
 
-    def test_ea_estimate_echoes_200_even_over_a_supplied_ea(self):
-        """Ea_estimate fits and echoes Ea = 200 kJ/mol, whether or not the
-        body also supplies an Ea."""
-        name = self._write_ramp('ea_estimate_bump.tsv', 40)
-        for extra in ({}, {'Ea': 80.0}):
-            with self.subTest(**extra):
-                resp = self._post(self._temp_body(
-                    name, transform_method='hybrid', TC=40.0,
-                    C1_estimate=True, C2_estimate=True, Ea_estimate=True,
-                    **extra,
-                ))
-                self.assertEqual(resp.status_code, 200, resp.data[:400])
-                self.assertEqual(json.loads(resp.data)['response']['Ea'], 200)
-
     def test_peakless_sweep_estimate_returns_400(self):
-        """A sweep with no tan-delta or E-loss peak cannot estimate Tg or
-        Tc: the request is a 400 that says no peaks were found."""
+        """A sweep with no tan-delta peak cannot estimate Tg: the request is
+        a 400 that says no peaks were found, with or without a transform."""
         lines = []
         for T in range(0, 81, 2):
             lines.append(f'{T:.1f}\t{1.0e9:.6e}\t{1.0e7 + T * 1.0e5:.6e}')
         name = 'peakless_ramp.tsv'
         with open(os.path.join(self._tmpdir.name, name), 'w') as f:
             f.write('\n'.join(lines) + '\n')
-        cases = {
-            'Tg_estimate': dict(transform_method='WLF', Tg_estimate=True,
-                                C1_estimate=True, C2_estimate=True),
-            'TC_estimate': dict(transform_method='hybrid', TC_estimate=True,
-                                Ea=200.0, C1_estimate=True,
-                                C2_estimate=True),
-        }
-        for flag, overrides in cases.items():
-            with self.subTest(flag=flag):
-                resp = self._post(self._temp_body(name, **overrides))
+        for method in ('none', 'manual'):
+            with self.subTest(transform_method=method):
+                resp = self._post(self._temp_body(
+                    name, transform_method=method, Tg_estimate=True))
                 self.assertEqual(resp.status_code, 400, resp.data[:400])
                 self.assertIn('No peaks found',
                               json.loads(resp.data)['message'])
@@ -1512,19 +1054,49 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
         self.assertIn('peak', message)
         self.assertNotIn('prominence', message)
 
-    def test_wlf_and_hybrid_parameters_are_ignored(self):
-        """C1, C2, Ea, TC and their estimate flags leave a 'BT' answer
-        unchanged; on the edge-peak ramp TC_estimate adds no Tc warning."""
+    # The request fields a shift-coefficient fit once read; none is read now.
+    RETIRED_FIELDS = {
+        'C1': 5.0, 'C2': 10.0, 'Ea': 50.0, 'TC': 60.0,
+        'C1_estimate': True, 'C2_estimate': True, 'Ea_estimate': True,
+        'TC_estimate': True, 'a_T_ref': 100.0, 'chi2_reduced': 0.25,
+    }
+
+    def test_retired_shift_fields_leave_the_response_unchanged(self):
+        """C1, C2, Ea, TC, their estimate flags, a_T_ref and chi2_reduced
+        leave a 'BT' response exactly as it is without them; on the
+        edge-peak ramp TC_estimate adds no Tc warning."""
         for name, Tg in ((self.DGEBA, self.TG_TYPED), (self.EDGE, 40.0)):
-            bare = self._ok(self._post(name, Tg=Tg))
-            loaded = self._ok(self._post(
-                name, Tg=Tg, C1=5.0, C2=10.0, Ea=50.0, TC=60.0,
-                C1_estimate=True, C2_estimate=True, Ea_estimate=True,
-                TC_estimate=True))
-            for key in ('complex-chart', 'shift-chart', 'shift-table',
-                        'mytable', 'Tg', 'warnings'):
-                with self.subTest(file=name, key=key):
-                    self.assertEqual(loaded[key], bare[key])
+            with self.subTest(file=name):
+                bare = self._ok(self._post(name, Tg=Tg))
+                loaded = self._ok(self._post(name, Tg=Tg,
+                                             **self.RETIRED_FIELDS))
+                self.assertEqual(sorted(loaded), sorted(bare))
+                for key in bare:
+                    self.assertEqual(loaded[key], bare[key], key)
+
+    def test_a_non_numeric_retired_field_is_not_read(self):
+        """C1 'abc' is not parsed: the 'BT' request is the same 200 as
+        without it."""
+        bare = self._ok(self._post(self.DGEBA, Tg=self.TG_TYPED))
+        garbage = self._ok(self._post(self.DGEBA, Tg=self.TG_TYPED,
+                                      C1='abc'))
+        self.assertEqual(garbage, bare)
+
+    def test_response_carries_tg_but_no_shift_coefficients(self):
+        """The response has a Tg key, typed or the tan delta peak, and no
+        C1, C2, Ea or TC keys."""
+        with patch.object(Config, 'FILES_DIRECTORY', self._tmpdir.name):
+            upload = upload_init(self.DGEBA, 'temperature')
+        peak = estimate_tg(upload['Temperature'], upload['E Storage'],
+                           upload['E Loss'])[0]
+        for case, extra, Tg in (('typed', {'Tg': self.TG_TYPED},
+                                 self.TG_TYPED),
+                                ('peak', {}, peak)):
+            with self.subTest(case=case):
+                response = self._ok(self._post(self.DGEBA, **extra))
+                self.assertEqual(response['Tg'], Tg)
+                for key in ('C1', 'C2', 'Ea', 'TC'):
+                    self.assertNotIn(key, sorted(response))
 
     def test_shift_reference_file_leaves_bt_on_the_default_reference(self):
         """A display-only shift-factor file does not stop BT: a blank Tg
