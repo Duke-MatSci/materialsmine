@@ -28,6 +28,10 @@ MAX_ABS_LOG10_SHIFT = 15.0
 # not inspected and are taken as rad/s.
 VIS_REF_FREQUENCY = 1.0
 
+# Sweep rows up to this many °C past a shift-factor file's temperature range
+# are extrapolated along its end segment; rows further out are dropped.
+SHIFT_TABLE_EDGE_TOLERANCE = 1.0
+
 # Booij-Thoone reads a_T off a temperature sweep's own moduli, so a master
 # curve has nothing to derive it from; the route and the inverse V2 refuse
 # with this text.
@@ -48,6 +52,46 @@ def wlf_window(T, T_ref, C1, C2):
     with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
         log_a_T = wlf_log10_shift(T, T_ref, C1, C2)
         return (T > T_ref - C2) & (np.abs(log_a_T) <= MAX_ABS_LOG10_SHIFT)
+
+
+def shift_table_curve(shiftData):
+    """
+    A shift-factor table's usable (temperatures, log10 a_T), ascending in
+    temperature, with log10 a_T averaged over equal temperatures.
+
+    Rows with a non-finite temperature or a non-finite or non-positive a_T
+    are ignored. Raises ValueError if fewer than two distinct temperatures
+    are left.
+    """
+    tbl = pd.DataFrame(shiftData)
+    T = tbl['Temperature'].to_numpy(dtype=float)
+    a_T = tbl['a_T'].to_numpy(dtype=float)
+    usable = np.isfinite(T) & np.isfinite(a_T) & (a_T > 0)
+    T_u, inverse = np.unique(T[usable], return_inverse=True)
+    if len(T_u) < 2:
+        raise ValueError(
+            "The shift-factor file has fewer than two usable temperatures "
+            "(rows with a positive, finite a_T at distinct temperatures)."
+        )
+    log_a = (np.bincount(inverse, weights=np.log10(a_T[usable]))
+             / np.bincount(inverse))
+    return T_u, log_a
+
+
+def shift_table_shift(shiftData, T):
+    """
+    log10 a_T at temperatures T from a shift-factor table, interpolated in
+    log10 a_T (see shift_table_curve), and the mask of the T within
+    SHIFT_TABLE_EDGE_TOLERANCE of the table's temperature range. Inside
+    that tolerance the end segments are extrapolated.
+    """
+    T_tab, log_a = shift_table_curve(shiftData)
+    T = np.asarray(T, dtype=float)
+    log_a_T = interp1d(T_tab, log_a, kind='linear', bounds_error=False,
+                       fill_value='extrapolate')(T)
+    in_range = ((T >= T_tab[0] - SHIFT_TABLE_EDGE_TOLERANCE)
+                & (T <= T_tab[-1] + SHIFT_TABLE_EDGE_TOLERANCE))
+    return log_a_T, in_range
 
 
 def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
@@ -91,8 +135,10 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
             DataFrame with an 'a_T' column. If it also has a 'Temperature'
             column (as upload_init(..., 'shift') produces), a_T is interpolated
             in log10 space onto the data temperatures, so the shift file need
-            not match the data file's row count or grid (values outside the
-            file's temperature range are extrapolated). Without a 'Temperature'
+            not match the data file's row count or grid (log10 a_T is
+            averaged over the file's equal temperatures; rows up to
+            SHIFT_TABLE_EDGE_TOLERANCE past its temperature range are
+            extrapolated, and rows further out are dropped). Without a 'Temperature'
             column, a_T is used positionally and must match the row count of
             temp_sweep_data sorted by Temperature ascending.
 
@@ -107,7 +153,9 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         and any with a non-finite a_T.
 
     Raises:
-        ValueError: If shift_model is 'manual' without shiftData, or if no rows
+        ValueError: If shift_model is 'manual' without shiftData, if a
+            shift table has fewer than two usable temperatures or shares no
+            temperature range with the sweep, or if no rows
             fall within the valid shift-factor window (|log10 a_T| bound).
             For 'BT' also: Tg missing, a Frequency column that varies, the
             loss at Tg below BT_MIN_TAN_DELTA, or any error from
@@ -124,14 +172,18 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         if 'Temperature' in a_T_df.columns:
             # Interpolate a_T onto the data temperatures (in log10 space, since
             # shift factors span many decades) so the shift and data files need
-            # not share a row count or grid; extrapolate beyond the file's range.
-            shift_T = a_T_df['Temperature'].to_numpy()
-            order = np.argsort(shift_T)
-            log_a_T = interp1d(
-                shift_T[order], np.log10(a_T_df['a_T'].to_numpy()[order]),
-                kind='linear', bounds_error=False, fill_value='extrapolate',
-            )(T)
-            a_T = np.power(10.0, log_a_T)
+            # not share a row count or grid; rows too far past the file's
+            # range are dropped before the window guard below.
+            log_a_T, in_range = shift_table_shift(shiftData, T)
+            if not np.any(in_range):
+                raise ValueError(
+                    "The temperature sweep and the shift-factor file share "
+                    f"no temperature range: the sweep spans {T.min():g} to "
+                    f"{T.max():g} °C. Upload a shift-factor file that covers "
+                    "the sweep's temperatures."
+                )
+            df, T = df.iloc[in_range], T[in_range]
+            a_T = np.power(10.0, log_a_T[in_range])
         else:
             # Legacy positional form: a_T aligns row-for-row with the sorted data.
             a_T = a_T_df['a_T'].to_numpy()
@@ -317,8 +369,8 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
     point a_T = Frequency / omega_ref, and the temperature is read off the shift
     table by interpolating Temperature against log10(a_T) (shift factors span
     many decades, so interpolate in log space) — the inverse of the shiftData
-    branch of tts_temperature_to_frequency_V2. np.interp does not extrapolate, so
-    frequencies outside the table's a_T range clamp to its temperature limits.
+    branch of tts_temperature_to_frequency_V2, on the same averaged table
+    (shift_table_curve). Points beyond the table's a_T range are dropped.
 
     The shift table is used as data, not fit to a model. Physically a_T(T) is
     monotonic, but measurement noise in a_T can create local non-monotonicity
@@ -326,7 +378,7 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
     from the two ENDS of the table (a flat table has no invertible trend), and
     the (log10 a_T, Temperature) pairs are then ordered by log10 a_T so np.interp
     gets the increasing x it requires; residual a_T noise cannot break the
-    lookup and no rows are dropped.
+    lookup and no table rows are dropped.
 
     Parameters:
         freq_sweep_data (pd.DataFrame): Master curve with columns
@@ -341,7 +393,8 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
 
     Raises:
         ValueError, KeyError, AssertionError: If the shift table lacks the
-            required columns, has fewer than 2 usable rows, or has no a_T trend.
+            required columns, has fewer than 2 usable temperatures or no a_T
+            trend, or no point lies within its a_T range.
             Callers treat any of these as "not usable" and fall back to a
             default view.
     """
@@ -350,25 +403,17 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
         "manual frequency→temperature needs a shift table with 'a_T' and "
         "'Temperature' columns (from upload_init(..., 'shift'))."
     )
-    aT = tbl['a_T'].to_numpy(dtype=float)
-    T = tbl['Temperature'].to_numpy(dtype=float)
-    usable = np.isfinite(aT) & (aT > 0) & np.isfinite(T)
-    log_a = np.log10(aT[usable])
-    T = T[usable]
-    if len(T) < 2:
-        raise ValueError("shift table has fewer than 2 usable rows.")
+    T, log_a = shift_table_curve(tbl)
 
     # Temperature is the reliable axis; a_T carries the measurement noise. Order
     # by T and read the monotonic trend from the two ENDS of the table (cheap,
     # rather than scanning every row). A flat table has no invertible trend.
-    # No model is fit and no rows are dropped.
+    # No model is fit and no table rows are dropped.
     # TODO: the robust long-term fix for noisy shift tables is to FIT a monotone
     # shift-factor model (reuse fit_wlf_coefficients / fit_hybrid_coefficients,
     # or a monotone spline) and invert that, and to expose that fit as a GUI
     # option — the frequency→temperature analog of the /fit-shift flow. That
     # would replace both this direct inversion and the universal-WLF fallback.
-    order = np.argsort(T)
-    T, log_a = T[order], log_a[order]
     if log_a[0] == log_a[-1]:
         raise ValueError("shift-table a_T does not vary across its temperature range.")
 
@@ -377,13 +422,22 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
     order = np.argsort(log_a)
     log_a, T = log_a[order], T[order]
     omega = freq_sweep_data['Frequency'].to_numpy()
-    shifted_T = np.interp(np.log10(omega / omega_ref), log_a, T)
+    log_omega = np.log10(omega / omega_ref)
+    inside = (log_omega >= log_a[0]) & (log_omega <= log_a[-1])
+    if not np.any(inside):
+        raise ValueError(
+            "no master-curve point lies within the table's a_T range; the "
+            "table may refer to a reference temperature other than the "
+            "master curve's, or the frequencies may be in Hz rather than "
+            "rad/s"
+        )
+    shifted_T = np.interp(log_omega[inside], log_a, T)
 
     return pd.DataFrame({
-        'Frequency': np.full(len(omega), omega_ref),
+        'Frequency': np.full(len(shifted_T), omega_ref),
         'Temperature': shifted_T,
-        "E'": freq_sweep_data["E'"].to_numpy(),
-        "E''": freq_sweep_data["E''"].to_numpy(),
+        "E'": freq_sweep_data["E'"].to_numpy()[inside],
+        "E''": freq_sweep_data["E''"].to_numpy()[inside],
     }).sort_values('Temperature').reset_index(drop=True)
 
 

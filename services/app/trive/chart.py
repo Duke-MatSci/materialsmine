@@ -20,7 +20,9 @@ from .prony import prony_terms_for_span
 from .fit import smooth_prony_fit
 from .reduction import (
     _fit_grid_gauss_newton_terms, prony_rank_limit, prony_resolution)
-from .tts import (MAX_ABS_LOG10_SHIFT, tts_frequency_to_temperature_V2,
+from .tts import (MAX_ABS_LOG10_SHIFT, SHIFT_TABLE_EDGE_TOLERANCE,
+                  VIS_REF_FREQUENCY, shift_table_curve, shift_table_shift,
+                  tts_frequency_to_temperature_V2,
                   tts_temperature_to_frequency_V2, wlf_window)
 from .figures import (
     _annotate_decimation,
@@ -150,9 +152,11 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         max_prony (int or None): reduction.prony_rank_limit on the master
             curve the fit consumed; None on the temperature preview.
         warnings (list of str): Notices for the user from the transform;
-            empty unless a temperature-domain WLF or BT transform dropped
-            rows, in which case every figure also marks each cutoff
-            (_wlf_drop, _bt_drop).
+            empty unless a temperature-domain WLF, BT or shift-factor file
+            transform dropped rows, in which case every figure also marks
+            each cutoff (_wlf_drop, _bt_drop, _table_drop), or the
+            frequency domain's temperature view dropped master-curve points
+            beyond the shift-factor file's a_T range (_view_drop).
         The tuple also carries number_of_prony as an attribute: the grid
         size the fit ran with, len(tau_i); None on the temperature preview.
 
@@ -201,8 +205,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     # overwrite this pair on their transform paths.
     shift_fig, shift_records = go.Figure(), []
     # Set by a temperature-domain WLF or BT transform that drops rows
-    # (_wlf_drop, _bt_drop).
+    # (_wlf_drop, _bt_drop) or a shift-factor file (_table_drop).
     window_drop = None
+    warnings = []
 
     if domain == "frequency":
         if np.any(df['Frequency'].to_numpy() <= 0):
@@ -236,6 +241,10 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
                     "temperature view inverted from the uploaded shift factors "
                     "(visualization only — the fit uses the frequency data)"
                 ))
+                view_drop = _view_drop(freq_sweep_data, shiftData)
+                if view_drop:
+                    _stamp_notice((fig4, fig41), view_drop['notice'])
+                    warnings.append(view_drop['warning'])
             elif shift_model == 'hybrid':
                 _stamp_notice((fig4, fig41), (
                     f"temperature view via inverse hybrid at Tc = {TC:g} °C "
@@ -311,6 +320,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         )
         if shift_model == 'WLF' and not shiftData:
             window_drop = _wlf_drop(temp_sweep_data, Tg, C1, C2)
+        if (shiftData
+                and 'Temperature' in pd.DataFrame(shiftData).columns):
+            window_drop = _table_drop(temp_sweep_data, shiftData)
         df = freq_sweep_data.rename(
             columns={"E'": 'E Storage', "E''": 'E Loss'},
         )
@@ -415,7 +427,6 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     fig2, fig3 = _build_relaxation_figures(
         tau_i, E_i, N_nz, fit_settings, fit_quality.covariance)
     coef_records = _build_coef_records(tau_i, E_i, fit_quality.covariance)
-    warnings = []
     if window_drop:
         omegas = window_drop['frequencies']
         for figs, xs in (((fig4, fig41, shift_fig), window_drop['temperatures']),
@@ -510,6 +521,67 @@ def _bt_drop(temp_sweep_data, Tg):
         "too noise-sensitive to use",
         temperatures, frequencies,
     )
+
+
+def _table_drop(temp_sweep_data, shiftData):
+    """
+    What a shift-factor file dropped from a temperature sweep for lying
+    more than SHIFT_TABLE_EDGE_TOLERANCE past its temperature range, or
+    None if nothing. Shaped as _bt_drop's: the cutoffs are the last kept
+    temperature on each side rows were dropped, and that row's master
+    curve frequency. Rows the 15-decade guard drops are not counted.
+    """
+    df = temp_sweep_data.sort_values('Temperature')
+    T = df['Temperature'].to_numpy(dtype=float)
+    log_a_T, keep = shift_table_shift(shiftData, T)
+    n_dropped = int(np.count_nonzero(~keep))
+    if n_dropped == 0 or not np.any(keep):
+        return None
+    T_tab, _ = shift_table_curve(shiftData)
+    omega = (df['Frequency'].to_numpy(dtype=float)
+             if 'Frequency' in df.columns else np.ones(len(T)))
+    kept = np.flatnonzero(keep)
+    temperatures, frequencies, phrases = [], [], []
+    for side, row, dropped in (
+            ('below', kept[0], np.any(~keep & (T < T[kept[0]]))),
+            ('above', kept[-1], np.any(~keep & (T > T[kept[-1]])))):
+        if dropped:
+            temperatures.append(T[row])
+            frequencies.append(omega[row] * 10.0 ** log_a_T[row])
+            phrases.append(f"{side} {T[row]:g} °C")
+    return _drop_report(
+        'Uploaded', n_dropped, len(T), phrases,
+        "the rows lie more than "
+        f"{SHIFT_TABLE_EDGE_TOLERANCE:g} °C outside the shift-factor "
+        f"file's temperature range, {T_tab[0]:g} to {T_tab[-1]:g} °C",
+        temperatures, frequencies,
+    )
+
+
+def _view_drop(freq_sweep_data, shiftData):
+    """
+    The master-curve points the temperature view left out for lying beyond
+    the shift-factor file's a_T range at VIS_REF_FREQUENCY, as a dict with
+    the user-facing 'warning' and the figure 'notice', or None if none.
+    """
+    _, log_a = shift_table_curve(shiftData)
+    log_omega = np.log10(freq_sweep_data['Frequency'].to_numpy(dtype=float)
+                         / VIS_REF_FREQUENCY)
+    counts = (('low', int(np.count_nonzero(log_omega < log_a.min()))),
+              ('high', int(np.count_nonzero(log_omega > log_a.max()))))
+    n_dropped = sum(n for _, n in counts)
+    if n_dropped == 0:
+        return None
+    n_points = len(log_omega)
+    ends = ' and '.join(f"{n} at the {end}-frequency end"
+                        for end, n in counts if n)
+    return {
+        'warning': (f"Temperature view: left out {n_dropped} of {n_points} "
+                    f"master-curve points ({ends}), which lie beyond the "
+                    "shift-factor file's a_T range."),
+        'notice': (f"{n_dropped} of {n_points} points beyond the "
+                   f"shift-factor file's a_T range left out ({ends})"),
+    }
 
 
 def _drop_report(model, n_dropped, n_rows, phrases, reason, temperatures,
