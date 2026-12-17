@@ -98,8 +98,8 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
         log_E[above] -= np.log10((T[above] + _KELVIN) / (T_peak + _KELVIN))
 
     T_u, inverse, (log_E_u, delta_u) = _distinct(T, (log_E, delta))
-    steps = (np.pi / 2) * np.diff(log_E_u) / (0.5 * (delta_u[1:]
-                                                      + delta_u[:-1]))
+    mean_delta = 0.5 * (delta_u[1:] + delta_u[:-1])
+    steps = (np.pi / 2) * np.diff(log_E_u) / mean_delta
     log_a_T = np.concatenate(([0.0], np.cumsum(steps)))
     log_a_T -= np.interp(T_ref, T_u, log_a_T)
     return log_a_T[inverse]

@@ -3,7 +3,7 @@ Time-temperature superposition applied to a data frame: collapsing a
 temperature sweep onto a frequency master curve, and scattering a master curve
 back across a temperature axis.
 
-`shift` supplies a_T(T); this module decides which rows survive it, how an
+`shift` and `booij_thoone` supply a_T(T); this module decides which rows survive it, how an
 uploaded shift table is interpolated, and — for the reverse direction, which is
 visualization only — what to fall back to when no usable model exists.
 """
@@ -17,7 +17,8 @@ from .shift import (hybrid_shift, inverse_hybrid_shift, inverse_wlf_shift,
                     wlf_log10_shift, wlf_shift)
 
 
-# Drop master-curve rows whose |log10(a_T)| exceeds this; near the WLF
+# Drop master-curve rows whose |log10(a_T)| exceeds this (every model but
+# 'BT', which keeps its own window instead); near the WLF
 # singularity (T → T_ref − C2) shift factors blow up and overflow the Prony fit.
 MAX_ABS_LOG10_SHIFT = 15.0
 
@@ -51,7 +52,8 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
     sorted by Temperature ascending before the shift is applied.
 
     The reference temperature is selected from shift_model: 'WLF' uses Tg
-    (glass transition); 'hybrid' uses TC (WLF/Arrhenius crossover).
+    (glass transition); 'hybrid' uses TC (WLF/Arrhenius crossover); 'BT'
+    uses Tg.
 
     Parameters:
         temp_sweep_data (pd.DataFrame): Input data with columns
@@ -67,6 +69,7 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
             frequency, and ignores C1, C2, Ea and TC; 'manual' requires
             shiftData and uses it directly.
         Tg (float): WLF reference temperature (used when shift_model == 'WLF').
+            Also the reference temperature for 'BT'.
         TC (float): Hybrid WLF/Arrhenius crossover temperature (used when
             shift_model == 'hybrid').
         C1 (float): WLF equation parameter C1.
@@ -91,10 +94,15 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         |log10(a_T)| exceeds MAX_ABS_LOG10_SHIFT are dropped (WLF-singularity
         guard), and under WLF so is every row at or below the pole
         Tg - C2 (see wlf_window), so the result may be shorter than the input.
+        'BT' skips that guard: it drops the rows outside booij_thoone_window
+        and any with a non-finite a_T.
 
     Raises:
         ValueError: If shift_model is 'manual' without shiftData, or if no rows
             fall within the valid shift-factor window (|log10 a_T| bound).
+            For 'BT' also: Tg missing, a Frequency column that varies, the
+            loss at Tg below BT_MIN_TAN_DELTA, or any error from
+            booij_thoone_log10_shift.
     """
     df = temp_sweep_data.sort_values('Temperature')
     T = df['Temperature'].to_numpy()
