@@ -4,7 +4,8 @@ conversions: WLF, Arrhenius (`_arr_shift`), the piecewise `hybrid_shift`, the
 inverse WLF and inverse hybrid, and the `tts_*` DataFrame transforms that
 apply them.
 
-Pure functions — no Flask app, no disk access. Run while iterating on shift
+Pure functions — no Flask app; only the 'BT' cases read bundled sweeps from
+disk. Run while iterating on shift
 math or the TTS collapse/scatter logic.
 
     python -m unittest tests.trive.test_shift_factors
@@ -13,6 +14,7 @@ import unittest
 import os
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 import sys
+from unittest import mock
 import numpy as np
 import pandas as pd
 
@@ -33,6 +35,11 @@ from app.trive.tts import (
     tts_frequency_to_temperature_hybrid,
     tts_frequency_to_temperature_V2,
 )
+from app.trive.calibration import estimate_tg
+from app.config import Config
+from app.utils.util import upload_init
+
+from ._paths import DYNAMFIT_DIR
 
 
 class TestWlfShift(unittest.TestCase):
@@ -528,6 +535,192 @@ class TestTtsTemperatureToFrequencyV2(unittest.TestCase):
         np.testing.assert_allclose(
             np.sort(result['Frequency'].values), np.sort(expected_a_T),
         )
+
+
+def _bt_moduli(log10_modulus, tan_delta):
+    """E' and E'' for the given log10|E*| and tan delta."""
+    delta = np.arctan(tan_delta)
+    modulus = 10.0 ** np.asarray(log10_modulus, dtype=float)
+    return modulus * np.cos(delta), modulus * np.sin(delta)
+
+
+def _bt_bundled_df(name):
+    """A bundled temperature sweep as a V2 frame with a 'row' column that
+    numbers the rows in ascending temperature, plus its tan delta peak."""
+    with mock.patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+        upload = upload_init(name, 'temperature')
+    T = upload['Temperature']
+    df = pd.DataFrame({
+        'Temperature': T,
+        "E'": upload['E Storage'],
+        "E''": upload['E Loss'],
+        'row': np.arange(len(T)),
+    })
+    return df, estimate_tg(T, upload['E Storage'], upload['E Loss'])[0]
+
+
+def _bt_peaked_df(tan_delta=None):
+    """A sweep from 0 to 100 C, by default with one tan delta peak at 50 C,
+    and |E*| falling 0.05 decades per C; no Frequency column."""
+    T = np.arange(0.0, 101.0, 2.0)
+    if tan_delta is None:
+        tan_delta = 0.2 + 0.5 * np.exp(-((T - 50.0) / 12.0) ** 2)
+    E_stor, E_loss = _bt_moduli(9.0 - 0.05 * T, tan_delta)
+    return pd.DataFrame({
+        'Temperature': T, "E'": E_stor, "E''": E_loss,
+        'row': np.arange(len(T)),
+    })
+
+
+class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
+    """The 'BT' (Booij-Thoone) shift model: a_T from the sweep's own moduli,
+    referred to Tg."""
+
+    DGEBA = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
+    PMMA = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
+
+    def _log10_by_row(self, result):
+        # log10 of the shifted frequency, indexed by the source row number.
+        return pd.Series(np.log10(result['Frequency'].to_numpy()),
+                         index=result['row'].to_numpy())
+
+    def test_bt_shifts_a_bundled_sweep_to_its_tan_delta_peak(self):
+        """DGEBA-IPDA referred to its tan delta peak keeps rows 0-90, each at
+        Frequency = a_T, in the usual columns, sorted, freshly indexed."""
+        df, Tg = _bt_bundled_df(self.DGEBA)
+        result = tts_temperature_to_frequency_V2(df, 'BT', Tg=Tg)
+        self.assertListEqual(
+            list(result.columns),
+            ['Frequency', 'Temperature', "E'", "E''", 'row'],
+        )
+        self.assertListEqual(sorted(result['row']), list(range(91)))
+        self.assertListEqual(list(result.index), list(range(91)))
+        self.assertTrue(np.all(np.diff(result['Frequency'].to_numpy()) >= 0))
+        np.testing.assert_array_equal(result['Temperature'].to_numpy(),
+                                      np.full(91, Tg))
+        source = df.set_index('row')
+        np.testing.assert_array_equal(
+            result["E'"].to_numpy(),
+            source.loc[result['row'], "E'"].to_numpy())
+        np.testing.assert_array_equal(
+            result["E''"].to_numpy(),
+            source.loc[result['row'], "E''"].to_numpy())
+        log10_a_T = self._log10_by_row(result)
+        for row, expected in ((0, 11.085078), (47, 3.469396),
+                              (90, -4.731013)):
+            with self.subTest(row=row):
+                self.assertAlmostEqual(log10_a_T[row], expected, delta=1e-6)
+
+    def test_bt_keeps_shifts_beyond_fifteen_decades(self):
+        """PMMA referred to its hottest temperature keeps all 75 rows, the
+        coldest shifted more than 15 decades."""
+        df, _ = _bt_bundled_df(self.PMMA)
+        Tg = float(df['Temperature'].max())
+        result = tts_temperature_to_frequency_V2(df, 'BT', Tg=Tg)
+        self.assertEqual(len(result), 75)
+        log10_a_T = self._log10_by_row(result)
+        # The table's values at the tan delta peak, less row 74's.
+        self.assertAlmostEqual(log10_a_T[0], 11.348602 + 4.061774, delta=2e-6)
+        self.assertAlmostEqual(log10_a_T[37], 2.844897 + 4.061774, delta=2e-6)
+        self.assertAlmostEqual(log10_a_T[74], 0.0, delta=1e-12)
+
+    def test_bt_ignores_wlf_and_hybrid_parameters(self):
+        """C1, C2, Ea and TC do not change a 'BT' result."""
+        df = _bt_peaked_df()
+        bare = tts_temperature_to_frequency_V2(df, 'BT', Tg=40.0)
+        with_params = tts_temperature_to_frequency_V2(
+            df, 'BT', Tg=40.0, TC=60.0, C1=17.44, C2=51.6, Ea=150.0)
+        pd.testing.assert_frame_equal(with_params, bare)
+
+    def test_bt_scales_a_constant_measurement_frequency(self):
+        """A Frequency column constant to round-off is the source omega:
+        output Frequency is that omega times the a_T a frame without one
+        gets."""
+        df = _bt_peaked_df()
+        omega = 2.0 * np.pi
+        jitter = 1.0 + 1e-9 * (-1.0) ** np.arange(len(df))
+        with_freq = df.assign(Frequency=omega * jitter)
+        bare = tts_temperature_to_frequency_V2(df, 'BT', Tg=40.0)
+        result = tts_temperature_to_frequency_V2(with_freq, 'BT', Tg=40.0)
+        self.assertEqual(len(result), len(bare))
+        scaled = result.set_index('row')['Frequency']
+        unit = bare.set_index('row')['Frequency']
+        np.testing.assert_allclose(scaled.loc[unit.index].to_numpy(),
+                                   omega * unit.to_numpy(), rtol=1e-6)
+
+    def test_bt_rejects_a_varying_measurement_frequency(self):
+        """A Frequency column whose values differ between rows is a
+        ValueError: BT needs one measurement frequency."""
+        df = _bt_peaked_df()
+        df['Frequency'] = np.where(np.arange(len(df)) % 2, 10.0, 1.0)
+        with self.assertRaises(ValueError):
+            tts_temperature_to_frequency_V2(df, 'BT', Tg=40.0)
+
+    def test_bt_needs_a_reference_temperature(self):
+        """'BT' without Tg is a ValueError that names Tg."""
+        with self.assertRaisesRegex(ValueError, 'Tg'):
+            tts_temperature_to_frequency_V2(_bt_peaked_df(), 'BT')
+
+    def test_bt_refuses_a_reference_where_the_loss_is_too_low(self):
+        """A Tg where tan delta is under the floor is a ValueError about the
+        low loss, not about the 15-decade shift window."""
+        df, _ = _bt_bundled_df(self.DGEBA)
+        Tg = float(df['Temperature'].iloc[91])
+        with self.assertRaises(ValueError) as ctx:
+            tts_temperature_to_frequency_V2(df, 'BT', Tg=Tg)
+        message = str(ctx.exception)
+        self.assertIn('loss', message.lower())
+        self.assertNotIn('shift-factor window', message)
+        self.assertNotIn('≤ 15', message)
+
+    def test_bt_rejects_a_reference_outside_the_sweep(self):
+        """A Tg beyond the sweep's temperatures is a ValueError."""
+        for Tg in (-10.0, 110.0):
+            with self.subTest(Tg=Tg):
+                with self.assertRaises(ValueError):
+                    tts_temperature_to_frequency_V2(_bt_peaked_df(), 'BT',
+                                                    Tg=Tg)
+
+    def test_bt_rejects_a_sweep_without_a_tan_delta_peak(self):
+        """'BT' applies the rubber correction, so a sweep whose tan delta
+        has no peak is a ValueError."""
+        T = np.arange(0.0, 101.0, 2.0)
+        df = _bt_peaked_df(tan_delta=0.05 + 0.002 * T)
+        with self.assertRaises(ValueError):
+            tts_temperature_to_frequency_V2(df, 'BT', Tg=50.0)
+
+    def test_bt_does_not_mutate_input(self):
+        """The input frame is unchanged by a 'BT' transform that drops
+        rows."""
+        df, Tg = _bt_bundled_df(self.DGEBA)
+        df = df.sample(frac=1.0, random_state=5)
+        before = df.copy()
+        result = tts_temperature_to_frequency_V2(df, 'BT', Tg=Tg)
+        self.assertEqual(len(result), 91)
+        pd.testing.assert_frame_equal(df, before)
+
+    def test_shift_table_wins_over_bt(self):
+        """With a shift table, 'BT' uses the table: no Tg, no constant
+        Frequency and no tan delta peak are needed."""
+        T = np.array([25.0, 30.0, 35.0])
+        df = pd.DataFrame({
+            'Temperature': T,
+            'Frequency': np.array([1.0, 2.0, 4.0]),
+            "E'": np.full(3, 100.0),
+            "E''": np.full(3, 10.0),
+        })
+        shiftData = {'Temperature': [25.0, 30.0, 35.0],
+                     'a_T': [0.5, 1.5, 2.0]}
+        result = tts_temperature_to_frequency_V2(df, 'BT', shiftData=shiftData)
+        np.testing.assert_allclose(
+            np.sort(result['Frequency'].to_numpy()),
+            np.sort(np.array([1.0, 2.0, 4.0]) * np.array([0.5, 1.5, 2.0])),
+        )
+
+    def test_unknown_model_message_lists_bt(self):
+        """The unknown-model error lists 'BT' among the valid models."""
+        with self.assertRaisesRegex(AssertionError, r'\bBT\b'):
+            tts_temperature_to_frequency_V2(_bt_peaked_df(), 'bogus', Tg=40.0)
 
 
 class TestTtsFrequencyToTemperature(unittest.TestCase):
