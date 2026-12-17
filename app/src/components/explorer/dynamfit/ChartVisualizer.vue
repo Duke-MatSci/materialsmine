@@ -106,15 +106,15 @@
       class="dynamfit-note dynamfit-note--below"
       v-if="isTempData && onFreqTab && freqChartsBuilt"
     >
-      <b>Note:</b> The frequency response is computed from uploaded temperature data, using your
-      selected shift factor model
+      <b>Note:</b> The frequency response is computed from uploaded temperature data, using the
+      selected shift factors
     </div>
     <div
       class="dynamfit-note dynamfit-note--below"
       v-if="isFrequencyData && onTempTab && tempChartsBuilt"
     >
-      <b>Note:</b> The temperature response is computed from uploaded frequency data, using your
-      selected shift factor model
+      <b>Note:</b> The temperature response is computed from uploaded frequency data, using the
+      selected shift factors
     </div>
 
     <!-- The cross-domain charts are only built when a transform was requested.
@@ -134,8 +134,8 @@
       frequency response from this temperature data.
     </div>
     <div class="dynamfit-note dynamfit-note--below" v-if="onShiftTab && !shiftChartBuilt">
-      <b>Note:</b> Check <b>ω-T Transformation</b> and pick a shift model — or upload a
-      shift-factor file — to see the shift factors applied to this data.
+      <b>Note:</b> Check <b>ω-T Transformation</b> and choose Booij–Thoone or a
+      shift-factor file to see the shift factors applied to this data.
     </div>
   </div>
 </template>

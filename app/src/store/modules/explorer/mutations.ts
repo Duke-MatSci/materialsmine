@@ -91,7 +91,7 @@ export default {
   },
   setDynamfitTransformMethod(
     state: ExplorerState,
-    payload: 'none' | 'WLF' | 'hybrid' | 'manual'
+    payload: 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT'
   ): void {
     state.dynamfitTransformMethod = payload;
   },

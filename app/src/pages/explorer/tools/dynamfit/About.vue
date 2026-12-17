@@ -44,20 +44,36 @@
           where indicated otherwise.
         </p>
         <p>
-          Time–temperature superposition (TTSP) provides the temperature axis. Tri-VE supports
-          three shift-factor models: <strong>WLF</strong> (with T<sub>g</sub> in °C,
-          C<sub>1</sub>, and C<sub>2</sub> either entered or estimated from your data),
-          a <strong>hybrid</strong> WLF/Arrhenius model that adds a low-temperature crossover
-          T<sub>C</sub> (°C) and an activation energy E<sub>A</sub> (kJ/mol), and a
-          <strong>manual</strong> model that takes a two-column shift-factor file you supply.
+          Time–temperature superposition (TTSP) provides the temperature axis. Tri-VE takes
+          shift factors from one of two sources. <strong>Booij–Thoone</strong> reads them from a
+          temperature sweep's own moduli and loss angle, using eq. 34 of Booij and Thoone (1982),
+          and needs no model constants. A <strong>shift-factor file</strong> you upload
+          (temperature, a<sub>T</sub>) is the other source, and the only one for a master curve.
           Once shift factors are known, the same fit is reported against frequency, against
-          temperature, and — through the Prony series — against time. A good way to choose
-          T<sub>g</sub> is from your domain knowledge of the polymer system. In the temperature
-          domain, one way to estimate T<sub>C</sub> is the peak temperature of the loss modulus curve,
-          and this value is automatically suggested. You can use it, or a somewhat lower
-          temperature with good effect. If you are working in the frequency domain, choose a number below
-          T<sub>g</sub> somewhat, but we lack an anchor to choose it automatically for you, so
-          you may have to try a few options to get a good fit.
+          temperature, and — through the Prony series — against time.
+        </p>
+        <p>
+          The reference temperature is where a<sub>T</sub> = 1. Booij–Thoone uses the tan δ peak
+          unless you type one. Rows where tan δ falls below 0.005 are left out, with a notice,
+          because there the shift factors are too sensitive to noise. With a shift-factor file,
+          sweep rows more than 1 °C beyond the file's temperatures are left out, with a notice;
+          in a master curve's temperature view, points beyond the file's a<sub>T</sub> range are
+          left out, with a notice, rather than piled up at its end temperatures; and equal
+          temperatures in the file are averaged.
+        </p>
+        <p>
+          If you want WLF, a hybrid WLF/Arrhenius model or any other model, compute its
+          a<sub>T</sub> as a column and upload it as a shift-factor file. To give a master curve a
+          temperature view, run Booij–Thoone on a temperature sweep of the same material with
+          the master curve's reference temperature typed, download its shift factors, and upload
+          them with the master curve.
+        </p>
+        <p>
+          Measured against the shift factors of the five bundled temperature sweeps (both referred
+          to the tan δ peak), Booij–Thoone's RMS error in log<sub>10</sub> a<sub>T</sub> is about
+          0.3–0.5 decades where tan δ &gt; 0.1, through the transition, and 1–2.5 decades on the
+          glassy side, which matters less to the master curve because the moduli are nearly flat
+          there.
         </p>
         <p>
           Each data point is weighted by its uncertainty. If your file supplies error columns
@@ -173,7 +189,7 @@
           points, but they feed the ±1σ bands drawn around the fit.
         </p>
         <p>
-          A manual shift-factor file, if you use one, is two columns: temperature in °C and
+          A shift-factor file, if you use one, is two columns: temperature in °C and
           a<sub>T</sub>. All temperatures entered or uploaded anywhere in Tri-VE are in degrees
           Celsius.
         </p>
@@ -210,6 +226,14 @@
             pp. 415–447.
             <a href="https://doi.org/10.1162/neco.1992.4.3.415" target="_blank" rel="noopener">
               https://doi.org/10.1162/neco.1992.4.3.415
+            </a>
+          </li>
+          <li>
+            Booij, H. C. and Thoone, G. P. J. M. (1982) "Generalization of Kramers-Kronig
+            Transforms and Some Approximations of Relations between Viscoelastic Quantities,"
+            <em>Rheologica Acta</em>, 21(1), pp. 15–24.
+            <a href="https://doi.org/10.1007/BF01520701" target="_blank" rel="noopener">
+              https://doi.org/10.1007/BF01520701
             </a>
           </li>
           <li>

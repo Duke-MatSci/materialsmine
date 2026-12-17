@@ -470,22 +470,41 @@
           style="display: flex; align-items: center; width: 100%; margin-top: 1rem"
           @click="cShiftModelOpen = !cShiftModelOpen"
         >
-          <label class="md-body-2 u_pointer">Shift-Factor Model</label>
+          <label class="md-body-2 u_pointer">Shift Factors</label>
           <md-icon style="margin-left: auto; margin-right: 0">{{
             cShiftModelOpen ? 'expand_less' : 'expand_more'
           }}</md-icon>
         </div>
         <template v-if="cShiftModelOpen">
           <div class="u--margin-neg">
-            <md-radio id="cTransformMethodWLF" v-model="transformMethod" value="WLF">
-              WLF
-            </md-radio>
-            <md-radio id="cTransformMethodHybrid" v-model="transformMethod" value="hybrid">
-              Hybrid
+            <md-radio
+              v-if="cShiftSources.includes('BT')"
+              id="cTransformMethodBT"
+              v-model="transformMethod"
+              value="BT"
+            >
+              Booij–Thoone
             </md-radio>
             <md-radio id="cTransformMethodManual" v-model="transformMethod" value="manual">
-              Manual
+              Shift-factor file
             </md-radio>
+          </div>
+
+          <!-- Booij–Thoone's one setting: where a_T = 1. -->
+          <div v-if="isBT" class="u--layout-flex u--layout-flex-justify-sb">
+            <md-field class="dynamfit-field--half">
+              <md-input
+                v-model="ttspTgValue"
+                :placeholder="referencePlaceholder"
+                :disabled="!ttsp || tgEstimated"
+              ></md-input>
+            </md-field>
+            <md-checkbox
+              v-model="tgEstimated"
+              class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
+            >
+              Use Estimated
+            </md-checkbox>
           </div>
 
           <!-- Manual file info -->
@@ -499,99 +518,7 @@
             </span>
           </div>
 
-          <!-- Coefficient fields (WLF / Hybrid), one row per parameter of the
-               selected model (shiftModelParameters). The model's anchor leads
-               the list: TC is the hybrid crossover, Tg the WLF reference; Tg
-               has no row for hybrid. In the frequency domain neither anchor
-               has an estimate checkbox — a master curve's tan-δ and E″ peaks
-               are frequencies, so there is nothing to estimate a temperature
-               from, and the server refuses Tg_estimate/TC_estimate there. -->
-          <template v-if="isWLF || isHybrid">
-            <div class="u--layout-flex u--layout-flex-justify-sb" v-if="showsShiftParameter('TC')">
-              <md-field class="dynamfit-field--half">
-                <md-input
-                  v-model="ttspTCValue"
-                  :placeholder="tcPlaceholder"
-                  :disabled="!ttsp || tCEstimated"
-                ></md-input>
-              </md-field>
-              <md-checkbox
-                v-if="!isFrequencyDomain"
-                :disabled="ttspDisabled"
-                v-model="tCEstimated"
-                class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
-              >
-                Use Estimated Tc
-              </md-checkbox>
-            </div>
-            <div class="u--layout-flex u--layout-flex-justify-sb" v-if="showsShiftParameter('Tg')">
-              <md-field class="dynamfit-field--half">
-                <md-input
-                  v-model="ttspTgValue"
-                  :placeholder="tgPlaceholder"
-                  :disabled="!ttsp || tgEstimated"
-                ></md-input>
-              </md-field>
-              <md-checkbox
-                v-if="!isFrequencyDomain"
-                :disabled="ttspDisabled"
-                v-model="tgEstimated"
-                class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
-              >
-                Use Estimated Tg
-              </md-checkbox>
-            </div>
-            <div class="u--layout-flex u--layout-flex-justify-sb">
-              <md-field class="dynamfit-field--half">
-                <md-input
-                  v-model="ttspC1Value"
-                  :placeholder="c1Placeholder"
-                  :disabled="!ttsp || c1Estimated"
-                ></md-input>
-              </md-field>
-              <md-checkbox
-                :disabled="ttspDisabled"
-                v-model="c1Estimated"
-                class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
-              >
-                Use Estimated C1
-              </md-checkbox>
-            </div>
-            <div class="u--layout-flex u--layout-flex-justify-sb">
-              <md-field class="dynamfit-field--half">
-                <md-input
-                  v-model="ttspC2Value"
-                  :placeholder="c2Placeholder"
-                  :disabled="!ttsp || c2Estimated"
-                ></md-input>
-              </md-field>
-              <md-checkbox
-                :disabled="ttspDisabled"
-                v-model="c2Estimated"
-                class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
-              >
-                Use Estimated C2
-              </md-checkbox>
-            </div>
-            <div class="u--layout-flex u--layout-flex-justify-sb" v-if="showsShiftParameter('Ea')">
-              <md-field class="dynamfit-field--half">
-                <md-input
-                  v-model="ttspEAValue"
-                  :placeholder="eaPlaceholder"
-                  :disabled="!ttsp || eAEstimated"
-                ></md-input>
-              </md-field>
-              <md-checkbox
-                :disabled="ttspDisabled"
-                v-model="eAEstimated"
-                class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
-              >
-                Use Estimated EA
-              </md-checkbox>
-            </div>
-          </template>
-
-          <!-- Shift file upload (Manual only) -->
+          <!-- Shift file upload -->
           <template v-if="isManual">
             <div class="dynamfit-shift-upload">
               <p class="dynamfit-shift-upload__label">
@@ -618,24 +545,6 @@
               <template v-else>
                 <span class="md-caption md-success viz-u-display__show">{{ mFile }}</span>
               </template>
-            </div>
-            <!-- Anchor inputs for fitting the uploaded shift factors: WLF and
-                 hybrid each need their reference temperature before /fit-shift
-                 can run, and neither field exists elsewhere in manual mode —
-                 without these the "enter Tg or TC" nudge would be a dead end.
-                 No estimate checkboxes: estimation is an extract-side feature,
-                 the coefficient fit needs an explicit anchor. -->
-            <p class="dynamfit-shift-upload__label">
-              To also fit WLF or hybrid coefficients to the shift factors, enter the model's
-              anchor in °C: Tg for WLF, Tc for hybrid.
-            </p>
-            <div class="u--layout-flex u--layout-flex-justify-sb">
-              <md-field class="dynamfit-field--half">
-                <md-input v-model="ttspTgValue" placeholder="Tg (°C, fits WLF)"></md-input>
-              </md-field>
-              <md-field class="dynamfit-field--half">
-                <md-input v-model="ttspTCValue" placeholder="Tc (°C, fits hybrid)"></md-input>
-              </md-field>
             </div>
           </template>
 
@@ -694,13 +603,13 @@ import {
   usablePronyCap,
 } from '@/composables/useDynamfitDefaults';
 import {
-  resolveShiftFitModel,
-  resolveExtractTransformMethod,
-  shiftModelParameters,
-  buildShiftModelPayload,
-  ShiftFitModel,
-  ShiftParameter,
-} from '@/composables/useDynamfitShift';
+  buildShiftTransformFields,
+  defaultShiftSource,
+  shiftSourceForDomain,
+  shiftSourcesFor,
+  ShiftDomain,
+  ShiftSource,
+} from '@/composables/useDynamfitShiftSource';
 import Pagination from '@/components/explorer/Pagination.vue';
 import HelpPopover from '@/components/HelpPopover.vue';
 
@@ -745,17 +654,9 @@ const currentPage = ref(1);
 const totalPages = ref(0);
 const dataType = ref<string | undefined>(undefined);
 const ttsp = ref(false);
-const transformMethod = ref('');
-const ttspTgValue = ref(null);
+const transformMethod = ref<ShiftSource | ''>('');
+const ttspTgValue = ref<string | number | null>(null);
 const tgEstimated = ref(false);
-const ttspC1Value = ref(null);
-const c1Estimated = ref(false);
-const ttspC2Value = ref(null);
-const c2Estimated = ref(false);
-const ttspTCValue = ref(null);
-const ttspEAValue = ref(null);
-const tCEstimated = ref(false);
-const eAEstimated = ref(false);
 // Open on arrival: the source buttons are the first thing the user needs, and
 // nothing collapses them again except an explicit click on the header caret.
 const cDataSourceOpen = ref(true);
@@ -915,23 +816,13 @@ const cAxisLabel = computed(() =>
 
 const isFrequencyDomain = computed(() => selectedProperty.value === 'frequency');
 
-// Ghosted-input placeholders name each estimate's source while its box is
-// checked. The values are client-side constants on purpose — the universal
-// WLF numbers and generic Ea are fixed server-side (see UNIVERSAL_WLF_* and
-// the Ea estimate in the trive routes), so echoing them from the backend
-// would be plumbing for data that cannot vary; the data-derived ones name
-// their derivation instead of a number the client cannot know.
-const tgPlaceholder = computed(() => {
-  if (tgEstimated.value) return 'Tg (°C, tan δ peak)';
-  return isFrequencyDomain.value ? 'Tg (°C, required)' : 'Tg (°C)';
-});
-const tcPlaceholder = computed(() => {
-  if (tCEstimated.value) return 'Tc (°C, E″ peak)';
-  return isFrequencyDomain.value ? 'Tc (°C, required)' : 'Tc (°C)';
-});
-const c1Placeholder = computed(() => (c1Estimated.value ? 'C1 (17.44, Universal)' : 'C1'));
-const c2Placeholder = computed(() => (c2Estimated.value ? 'C2 (51.6, Universal)' : 'C2'));
-const eaPlaceholder = computed(() => (eAEstimated.value ? 'EA (200 kJ/mol, Universal)' : 'EA'));
+const cShiftSources = computed(() => shiftSourcesFor(selectedProperty.value as ShiftDomain));
+
+const referencePlaceholder = computed(() =>
+  tgEstimated.value
+    ? 'Reference temperature (°C, tan δ peak)'
+    : 'Reference temperature (°C; blank = tan δ peak)'
+);
 
 // Error columns are only known WITH the fit response: upload-data echoes every
 // column upload_init produced, keyed by name. Before the first response
@@ -958,33 +849,13 @@ const updateControls = computed(() => {
   return !!dynamfit.value?.fileUpload || !!results.value?.xmls?.length;
 });
 
-const ttspDisabled = computed(() => {
-  return false;
-});
-
-const isWLF = computed(() => {
-  return ttsp.value && transformMethod.value === 'WLF';
-});
-
-const isHybrid = computed(() => {
-  return ttsp.value && transformMethod.value === 'hybrid';
+const isBT = computed(() => {
+  return ttsp.value && transformMethod.value === 'BT';
 });
 
 const isManual = computed(() => {
   return ttsp.value && transformMethod.value === 'manual';
 });
-
-// Whether the selected WLF/hybrid model takes this coefficient, i.e. whether
-// its input row renders. Never for none/manual.
-const showsShiftParameter = (param: ShiftParameter): boolean =>
-  (isWLF.value || isHybrid.value) &&
-  shiftModelParameters(transformMethod.value as ShiftFitModel).includes(param);
-
-// Everything the last successful /fit-shift returned, including which model it
-// ran. Kept in the store rather than in transformMethod: the radio says what
-// drives the transform, this says what was fitted, and in manual mode those are
-// different answers. Cleared wherever the coefficients are.
-const shiftFit = computed(() => store.getters['explorer/getDynamfitShiftCoefficients']);
 
 // Methods
 const resetAll = async (): Promise<void> => {
@@ -1021,15 +892,7 @@ const resetAll = async (): Promise<void> => {
   showToolTip.value = false;
   skipCoeffWatcher.value = false;
   ttspTgValue.value = null;
-  ttspC1Value.value = null;
-  ttspC2Value.value = null;
-  ttspTCValue.value = null;
-  ttspEAValue.value = null;
   tgEstimated.value = false;
-  c1Estimated.value = false;
-  c2Estimated.value = false;
-  tCEstimated.value = false;
-  eAEstimated.value = false;
   store.commit('explorer/setDynamfitSourceType', '');
   // Start state: the four source buttons, per the panel's default.
   cDataSourceOpen.value = true;
@@ -1067,15 +930,7 @@ const resetTtspSegment = (): void => {
   skipCoeffWatcher.value = true;
   transformMethod.value = '';
   ttspTgValue.value = null;
-  ttspC1Value.value = null;
-  ttspC2Value.value = null;
-  ttspTCValue.value = null;
-  ttspEAValue.value = null;
   tgEstimated.value = false;
-  c1Estimated.value = false;
-  c2Estimated.value = false;
-  tCEstimated.value = false;
-  eAEstimated.value = false;
   cTtspApplied.value = false;
   cShiftModelOpen.value = true;
   store.commit('explorer/setDynamfitManualFile', '');
@@ -1197,108 +1052,6 @@ const clearDynamfitData = (): void => {
   store.commit('explorer/resetDynamfitShiftCoefficients');
 };
 
-/**
- * Manual-mode chart update: best-effort /fit-shift, then the extract —
- * unconditionally. The previous version sent transform_method 'manual' to
- * /fit-shift (a guaranteed 400) and awaited it ahead of the extract in one
- * try, so uploading a shift file killed the charts along with the fit.
- *
- * refit distinguishes an Update click, which is the only thing that can change
- * what the shift fit sees, from a repaint that merely needs the same fit drawn
- * again.
- */
-const fitShiftAndExtract = async (
-  extractPayload: Record<string, unknown>,
-  refit = true
-): Promise<void> => {
-  const fitModel = refit
-    ? resolveShiftFitModel(transformMethod.value, ttspTgValue.value, ttspTCValue.value)
-    : null;
-
-  if (!refit) {
-    // A repaint (prony terms, smoothness, relative error / error scale) changes nothing the
-    // shift fit depends on, so re-running it would spend a round-trip to
-    // reproduce numbers we already hold — and re-toast the "enter an anchor"
-    // nudge below on every drag of the slider. Replay the stored fit instead so
-    // the shift figure keeps its curve and its misfit stamp.
-    const fitted = shiftFit.value;
-    for (const key of ['C1', 'C2', 'Tg', 'Ea', 'TC', 'a_T_ref', 'chi2_reduced']) {
-      if (fitted[key] != null) extractPayload[key] = fitted[key];
-    }
-  } else if (fitModel) {
-    const fitPayload: Record<string, unknown> = {
-      shift_file_name: mFile.value,
-      transform_method: fitModel,
-    };
-    if (ttspTgValue.value) fitPayload.Tg = ttspTgValue.value;
-    if (ttspC1Value.value) fitPayload.C1 = ttspC1Value.value;
-    if (ttspC2Value.value) fitPayload.C2 = ttspC2Value.value;
-    if (ttspTCValue.value) fitPayload.TC = ttspTCValue.value;
-    if (ttspEAValue.value) fitPayload.Ea = ttspEAValue.value;
-
-    try {
-      const fitted = await store.dispatch('explorer/fetchFitShiftData', fitPayload);
-
-      // Programmatic write-back: raise the guard before touching the refs, so
-      // neither the coefficient watcher (which arms Update) nor the estimate
-      // watchers react. Released after the watcher flush. The fitted MODEL is
-      // deliberately not written into transformMethod — see
-      // resolveExtractTransformMethod.
-      skipCoeffWatcher.value = true;
-      if (fitted.C1 != null) ttspC1Value.value = fitted.C1;
-      if (fitted.C2 != null) ttspC2Value.value = fitted.C2;
-      if (fitted.Tg != null) ttspTgValue.value = fitted.Tg;
-      if (fitted.Ea != null) ttspEAValue.value = fitted.Ea;
-      if (fitted.TC != null) ttspTCValue.value = fitted.TC;
-      setTimeout(() => {
-        skipCoeffWatcher.value = false;
-      }, 0);
-
-      if (fitted.C1 != null) extractPayload.C1 = fitted.C1;
-      if (fitted.C2 != null) extractPayload.C2 = fitted.C2;
-      if (fitted.Tg != null) extractPayload.Tg = fitted.Tg;
-      if (fitted.Ea != null) extractPayload.Ea = fitted.Ea;
-      if (fitted.TC != null) extractPayload.TC = fitted.TC;
-      // Display-only passthroughs for the shift figure: the fitted curve's
-      // vertical offset (a_T_ref, co-fitted by both models) and the fit-time
-      // χ²/ν stamp. Deliberately absent from
-      // the debounced coefficient watcher's payload, so hand-editing a
-      // coefficient drops the then-stale readout.
-      if (fitted.a_T_ref != null) extractPayload.a_T_ref = fitted.a_T_ref;
-      if (fitted.chi2_reduced != null) extractPayload.chi2_reduced = fitted.chi2_reduced;
-    } catch (err: unknown) {
-      // Drop the previous fit with it: leaving one standing would keep drawing
-      // its curve — and naming its model on the extract — beside a figure the
-      // user just failed to refit.
-      store.commit('explorer/resetDynamfitShiftCoefficients');
-      const error = err as Error;
-      store.commit('setSnackbar', {
-        message: `Shift fit failed: ${error.message || 'unknown error'} — charts use the uploaded shift factors directly.`,
-        duration: 5000,
-        type: 'error',
-      });
-    }
-  } else {
-    // No anchor means no fit — including any earlier one, whose anchor the user
-    // has since cleared.
-    store.commit('explorer/resetDynamfitShiftCoefficients');
-    displayInfo(
-      'Enter Tg (WLF) or Tc (hybrid) to fit shift coefficients. Charts use the uploaded shift factors directly.',
-      5000
-    );
-  }
-
-  // 'hybrid'/'WLF' here draws that model's curve on the shift figure;
-  // shift_file_name alongside it keeps the uploaded table driving the
-  // transform. Both, deliberately — see resolveExtractTransformMethod.
-  extractPayload.transform_method = resolveExtractTransformMethod(
-    transformMethod.value,
-    shiftFit.value.model
-  );
-  extractPayload.shift_file_name = mFile.value;
-  await store.dispatch('explorer/fetchDynamfitData', extractPayload);
-};
-
 // `fromUpdate` says the user hit the Update button, as opposed to one of the
 // watchers below repainting after a prony/smoothness/file change. Only that
 // click is allowed to move the visualizer to the cross-domain tab: a repaint
@@ -1322,55 +1075,26 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
     smoothness: orDefault(smoothness.value, SMOOTHNESS_DEFAULT),
     relative_error: orDefault(relativeError.value, percentToFraction(RELATIVE_ERROR_DEFAULT_PERCENT)),
     error_scale: orDefault(errorScale.value, ERROR_SCALE_DEFAULT),
-    // Say "no transform" out loud rather than leaving the key off. Both
-    // branches below overwrite this when ω-T is checked; unchecked, it keeps
+    // Say "no transform" out loud rather than leaving the key off. The
+    // shift-factor source below overwrites this when ω-T is checked; unchecked, it keeps
     // the server from inferring a shift model and returning a temperature
     // curve the user never asked for.
     transform_method: 'none',
   };
 
-  if (isManual.value && mFile.value) {
-    try {
-      store.commit('explorer/setDynamfitDomain', selectedProperty.value);
-      await fitShiftAndExtract(payload, fromUpdate);
-      updateBtn.value = false;
-      if (selectedProperty.value === 'temperature') cTtspApplied.value = true;
-      if (fromUpdate) store.commit('explorer/triggerDynamfitTransformTab');
-      cShiftModelOpen.value = false;
-      nextTick(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
-    } catch (err: unknown) {
-      const error = err as Error;
-      store.commit('setSnackbar', {
-        message: error.message || 'Failed to fit shift coefficients',
-        duration: 3000,
-      });
-    }
-    return;
-  }
-
-  if (transformMethod.value && (isWLF.value || isHybrid.value)) {
-    payload.transform_method = transformMethod.value;
+  if (ttsp.value && transformMethod.value) {
+    // Booij–Thoone, or the uploaded table driving the transform; without a
+    // table the file source sends 'none'.
     Object.assign(
       payload,
-      buildShiftModelPayload(transformMethod.value as ShiftFitModel, {
-        Tg: ttspTgValue.value,
-        C1: ttspC1Value.value,
-        C2: ttspC2Value.value,
-        Ea: ttspEAValue.value,
-        TC: ttspTCValue.value,
-        Tg_estimate: tgEstimated.value,
-        C1_estimate: c1Estimated.value,
-        C2_estimate: c2Estimated.value,
-        Ea_estimate: eAEstimated.value,
-        TC_estimate: tCEstimated.value,
+      buildShiftTransformFields({
+        domain: selectedProperty.value as ShiftDomain,
+        source: transformMethod.value,
+        reference: ttspTgValue.value,
+        referenceEstimated: tgEstimated.value,
+        shiftFile: mFile.value,
       })
     );
-
-    // A previously uploaded shift file stays on the shift figure as the
-    // Experiment markers for comparison against the model curve — display
-    // only. shift_file_name would instead make the transform apply the
-    // table, overriding the WLF/hybrid model the user just picked.
-    if (mFile.value) payload.shift_reference_file = mFile.value;
   }
 
   store.commit('explorer/setDynamfitDomain', selectedProperty.value);
@@ -1390,7 +1114,7 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
 };
 
 const handleUpdate = async (): Promise<void> => {
-  // The link is always rendered inside the Shift-Factor Model section now;
+  // The link is always rendered inside the Shift Factors section now;
   // the disabled class ghosts it, this guard makes the state real.
   if (!updateBtn.value) return;
   updateBtn.value = false;
@@ -1564,30 +1288,8 @@ const goToPage = async (page: number): Promise<void> => {
 watch(transformMethod, (newValue) => {
   store.commit(
     'explorer/setDynamfitTransformMethod',
-    newValue as 'none' | 'WLF' | 'hybrid' | 'manual'
+    (newValue || 'none') as 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT'
   );
-  // Auto-check the estimate boxes only for a USER model change. A programmatic
-  // flip (fitShiftAndExtract adopting the fitted model) raises skipCoeffWatcher
-  // first; checking the boxes here would cascade into the estimate watcher
-  // below, which nulls the inputs — wiping the freshly fitted coefficients.
-  if (!skipCoeffWatcher.value && (newValue === 'WLF' || newValue === 'hybrid')) {
-    // No Tg/TC estimate in the frequency domain: a master curve's tan-δ and
-    // E″ peaks are frequencies, and the server 400s a frequency-domain
-    // Tg_estimate/TC_estimate. The checkboxes are hidden there; the anchor
-    // must be typed. Only the picked model's own boxes are checked.
-    const params = shiftModelParameters(newValue);
-    if (!isFrequencyDomain.value) {
-      if (params.includes('Tg')) tgEstimated.value = true;
-      if (params.includes('TC')) tCEstimated.value = true;
-    }
-    c1Estimated.value = true;
-    c2Estimated.value = true;
-    if (params.includes('Ea')) eAEstimated.value = true;
-  }
-  // A user-picked model also orphans any fitted shift coefficients: leaving
-  // them standing shows a stale a_T_ref/misfit readout (and a Shift Coeff
-  // table mixing the new model's name with the old model's values) next to a
-  // figure whose curve no longer comes from that fit.
   if (!skipCoeffWatcher.value) {
     store.commit('explorer/resetDynamfitShiftCoefficients');
   }
@@ -1620,12 +1322,10 @@ watch(selectedProperty, (v) => {
     cDataSourceOpen.value = true;
     cTtspApplied.value = false;
     cShiftModelOpen.value = true;
-    if (v === 'frequency') {
-      // Anchor estimates need temperature-domain data (the server 400s a
-      // frequency-domain Tg_estimate/TC_estimate), so an armed estimate just
-      // unchecks; the typed value, if any, survives the switch.
-      if (tgEstimated.value) tgEstimated.value = false;
-      if (tCEstimated.value) tCEstimated.value = false;
+    // Keep the chosen source where the new domain offers it; Booij–Thoone
+    // needs a temperature sweep, so a master curve falls back to the file.
+    if (ttsp.value && transformMethod.value) {
+      transformMethod.value = shiftSourceForDomain(transformMethod.value, v as ShiftDomain);
     }
   }
 });
@@ -1650,7 +1350,7 @@ watch(
   }
 );
 
-// Checking ω-T reveals the config and arms Update; nothing is sent until the
+// Checking ω-T selects the domain's default source and arms Update; nothing is sent until the
 // button is hit. UNCHECKING acts immediately: it abandons the transform
 // outright — segment reset (otherwise the hidden model would silently revive
 // on the next check) and a repaint without the transform, emptying the
@@ -1664,48 +1364,24 @@ watch(ttsp, (checked) => {
     if (dynamfit.value?.fileUpload) updateChart();
     return;
   }
+  transformMethod.value = defaultShiftSource(selectedProperty.value as ShiftDomain);
   updateBtn.value = true;
 });
 
-watch([tgEstimated, c1Estimated, c2Estimated, tCEstimated, eAEstimated], (cv, ov) => {
-  if (cv[0] && cv[0] === true) ttspTgValue.value = null;
-  if (cv[1] && cv[1] === true) ttspC1Value.value = null;
-  if (cv[2] && cv[2] === true) ttspC2Value.value = null;
-  if (cv[3] && cv[3] === true) ttspTCValue.value = null;
-  if (cv[4] && cv[4] === true) ttspEAValue.value = null;
+watch(tgEstimated, (cv, ov) => {
+  if (cv) ttspTgValue.value = null;
   if (!skipCoeffWatcher.value && cv !== ov) updateBtn.value = true;
 });
 
 watch(ttspTgValue, (v) => {
-  if (v) tgEstimated.value = false;
-});
-watch(ttspC1Value, (v) => {
-  if (v) c1Estimated.value = false;
-});
-watch(ttspC2Value, (v) => {
-  if (v) c2Estimated.value = false;
-});
-watch(ttspTCValue, (v) => {
-  if (v) tCEstimated.value = false;
-});
-watch(ttspEAValue, (v) => {
-  if (v) eAEstimated.value = false;
-});
-
-// Coefficient edits are inert until Update: typing a value (or clearing one)
-// only arms the button. The old debounced auto-extract here meant an
-// unchecked-estimate + hand-typed Ea repainted the figures before Update was
-// ever hit. Programmatic write-backs are excluded — they arrive under
-// skipCoeffWatcher and already came from an update. This also covers the
-// manual-mode Tg/TC anchors, which previously needed their own watcher.
-watch([ttspTgValue, ttspC1Value, ttspC2Value, ttspTCValue, ttspEAValue], () => {
+  if (v !== null && v !== '') tgEstimated.value = false;
   if (resetting.value || skipCoeffWatcher.value) return;
   if (!ttsp.value) return;
   updateBtn.value = true;
 });
 
 // A freshly uploaded shift file is likewise inert (onShiftFileChange arms
-// Update); the fit-then-extract runs when the user hits the button. Only the
+// Update); the extract runs when the user hits the button. Only the
 // no-data hint fires here, since Update could not do anything yet.
 watch(mFile, (newFile) => {
   if (!newFile) return;

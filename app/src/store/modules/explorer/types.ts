@@ -11,7 +11,7 @@ export interface ExplorerState {
   datasetThumbnail: string;
   dynamfitDomain: string;
   dynamfitData: Record<string, any>;
-  dynamfitTransformMethod: 'none' | 'WLF' | 'hybrid' | 'manual';
+  dynamfitTransformMethod: 'none' | 'WLF' | 'hybrid' | 'manual' | 'BT';
   dynamfitManualFile: string;
   dynamfitShiftCoefficients: {
     C1: number | null;
