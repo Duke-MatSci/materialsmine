@@ -12,6 +12,8 @@ import {
   targetPlotHeight,
   MIN_PLOT_AREA_HEIGHT,
   FIGURE_BOTTOM_GAP,
+  STACKED_LAYOUT_WIDTH,
+  figureRoom,
   buildLayout,
   NARROW_WIDTH,
   LEGEND_DROP_PX,
@@ -263,6 +265,29 @@ describe('targetPlotHeight', () => {
 
   it('keeps the floor when the margins alone exceed the room in the window', () => {
     expect(targetPlotHeight(1400, 800, 900)).toBe(MIN_PLOT_AREA_HEIGHT);
+  });
+});
+
+describe('figureRoom', () => {
+  it("gives a desktop figure the room from its first-screen top to the window's bottom", () => {
+    // 1920×940 with the figure starting 462 px down on the first screen.
+    expect(figureRoom(1920, 940, 462)).toBe(478);
+  });
+
+  it('gives a figure under a stacked settings panel the whole window height', () => {
+    // At 768×1024 the settings panel sits above the plots, so the figure starts at 1012 px,
+    // past the first screen; it gets one window to fit in once the user scrolls to it.
+    expect(figureRoom(768, 1024, 1012)).toBe(1024);
+  });
+
+  it('sizes a figure under a stacked settings panel by the ratio, not the floor', () => {
+    expect(targetPlotHeight(700, 100, figureRoom(768, 1024, 1012))).toBeCloseTo(420);
+  });
+
+  it('stacks below a 960 px window width and measures from the top at it', () => {
+    expect(figureRoom(959, 1024, 500)).toBe(1024);
+    expect(figureRoom(960, 1024, 500)).toBe(524);
+    expect(figureRoom(STACKED_LAYOUT_WIDTH, 1024, 500)).toBe(524);
   });
 });
 
