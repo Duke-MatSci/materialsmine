@@ -70,6 +70,26 @@ export const MIN_PLOT_AREA_HEIGHT = 260;
 export const FIGURE_BOTTOM_GAP = 24;
 
 /**
+ * The window width in px below which the Tri-VE page stacks its settings panel above the plots,
+ * matching DynamFit.vue's md-small layout.
+ */
+export const STACKED_LAYOUT_WIDTH = 960;
+
+/**
+ * The room in px a figure has before FIGURE_BOTTOM_GAP: from its top on the first screen to the
+ * window bottom, or the whole window height when a stacked settings panel pushes it off that
+ * screen.
+ */
+export function figureRoom(
+  windowWidth: number,
+  windowHeight: number,
+  firstScreenTop: number
+): number {
+  if (windowWidth < STACKED_LAYOUT_WIDTH) return windowHeight;
+  return windowHeight - firstScreenTop;
+}
+
+/**
  * Height of a Tri-VE plot area in px: PLOT_AREA_RATIO of its width, capped so the whole figure
  * ends FIGURE_BOTTOM_GAP above the window bottom, and never below MIN_PLOT_AREA_HEIGHT.
  *
