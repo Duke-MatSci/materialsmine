@@ -1,4 +1,4 @@
-# Frequency (Hz)	E' (Pa)	E'' (Pa)	E' Error (Pa)	E'' Error (Pa)  --  Error columns are ABSOLUTE standard deviations in Pa (here 5% of E' and 15% of E''), not fractions.
+# Frequency (Hz)	G' (Pa)	G'' (Pa)	G' Error (Pa)	G'' Error (Pa)  --  Error columns are ABSOLUTE standard deviations in Pa (here 5% of G' and 15% of G''), not fractions.
 8.0000e+11	3.6000e+09	3.1500e+08	1.8000e+08	4.7250e+07
 6.3546e+11	3.6000e+09	3.1600e+08	1.8000e+08	4.7400e+07
 5.0477e+11	3.6000e+09	3.2100e+08	1.8000e+08	4.8150e+07

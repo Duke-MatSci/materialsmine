@@ -14,7 +14,7 @@
           Tri-VE fits linear viscoelastic measurements — the kind produced by dynamic mechanical
           analysis (DMA) or a rheometer — to a compact Prony series, and then uses that fit to
           interconvert between the frequency, temperature, and time domains. One master curve in,
-          and you get the storage and loss moduli, tan(δ), the relaxation modulus E(t), the
+          and you get the storage and loss moduli, tan(δ), the relaxation modulus G(t), the
           discrete relaxation spectrum, and the Prony coefficients themselves, all of which can be
           downloaded as CSV.
         </p>
@@ -31,17 +31,17 @@
         <p>
           The underlying model is a generalized Maxwell model: the relaxation modulus is
           represented as a sum of exponential (Prony) terms, each with its own weight
-          E<sub>i</sub> and relaxation time τ<sub>i</sub>. The relaxation times are spread across
+          g<sub>i</sub> and relaxation time τ<sub>i</sub>. The relaxation times are spread across
           the span of your data; the number of terms defaults to roughly three per decade of
           frequency and can be overridden with the slider.
         </p>
         <p>
-          Throughout Tri-VE, <em>E</em> is used as a generic symbol for modulus. The method itself
+          Throughout Tri-VE, <em>G</em> is used as a generic symbol for modulus. The method itself
           is agnostic to input modulus: the same fit and interconversions apply
           equally to the shear modulus (G), the bulk modulus (K), or Young's modulus (E). Supply
-          whichever your instrument reports, and read E', E", E(t), and E<sub>i</sub> in the
+          whichever your instrument reports, and read G', G", G(t), and g<sub>i</sub> in the
           plots and tables as that modulus. Currently all example files are Young's modulus except
-          where indicated otherwise.
+          where indicated otherwise, so read G as E for them.
         </p>
         <p>
           Time–temperature superposition (TTSP) provides the temperature axis. Tri-VE takes
@@ -84,22 +84,22 @@
           <em>Relative Error</em> setting supplies an assumed uncertainty as a percentage, so
           that each point is weighted by
           <span class="tri-ve-about__eq-display">
-            <span class="tri-ve-about__eq">σ = (relative error ÷ 100) × |E*|.</span>
+            <span class="tri-ve-about__eq">σ = (relative error ÷ 100) × |G*|.</span>
           </span>
           Either way the errors are read as standard deviations, and χ<sup>2</sup> is the sum
           of the squared, error-weighted residuals.
         </p>
         <p>
           The roughness of the fitted spectrum is measured by its <em>curvature</em>, the mean
-          squared second derivative of <span class="tri-ve-about__eq">H = ln E<sub>i</sub></span> with respect to
+          squared second derivative of <span class="tri-ve-about__eq">H = ln g<sub>i</sub></span> with respect to
           <span class="tri-ve-about__eq">ln τ</span>, built from the second differences Δ<sup>2</sup> along the relaxation grid:
           <span class="tri-ve-about__eq-display">
-            <span class="tri-ve-about__eq">⟨H″<sup>2</sup>⟩ = Σ(Δ<sup>2</sup> ln E<sub>i</sub>)<sup>2</sup>/((n−2)·ℓ<sup>4</sup>),</span>
+            <span class="tri-ve-about__eq">⟨H″<sup>2</sup>⟩ = Σ(Δ<sup>2</sup> ln g<sub>i</sub>)<sup>2</sup>/((n−2)·ℓ<sup>4</sup>),</span>
           </span>
           where n is the number of Prony terms and
           <span class="tri-ve-about__eq">ℓ = L/(n−1)</span> the spacing of the relaxation grid in <span class="tri-ve-about__eq">ln τ</span>, with
           <span class="tri-ve-about__eq">L = ln(τ<sub>max</sub>/τ<sub>min</sub>)</span> its span. The
-          Prony weights E<sub>i</sub> are found by a regularized least-squares fit in
+          Prony weights g<sub>i</sub> are found by a regularized least-squares fit in
           log-coefficient space, which keeps them positive. It minimizes
           <span class="tri-ve-about__eq-display">
             <span class="tri-ve-about__eq">V = χ<sup>2</sup> + s<sup>2</sup>·dof·⟨H″<sup>2</sup>⟩,</span>
@@ -115,7 +115,7 @@
         <p>
           Reading the errors as standard deviations makes the coefficient posterior
           <span class="tri-ve-about__eq-display">
-            <span class="tri-ve-about__eq">π&thinsp;(E<sub>i</sub> | s<sup>2</sup>, data) ∝ exp(−V/2).</span>
+            <span class="tri-ve-about__eq">π&thinsp;(g<sub>i</sub> | s<sup>2</sup>, data) ∝ exp(−V/2).</span>
           </span>
           On a smoothed fit the readout reports three numbers. <em>Misfit</em> is
           <span class="tri-ve-about__eq">χ<sup>2</sup>/ν</span>, where ν is the effective degrees of freedom: data values fitted
@@ -141,11 +141,11 @@
           The frequency-domain plots also carry a second, wider ±1σ band in the data's color.
           This is a prediction interval: where a new measurement would be expected to land. It
           combines the curve's uncertainty with your stated measurement error. It is not drawn
-          on E(t) or the discrete spectrum, which are not measured directly.
+          on G(t) or the discrete spectrum, which are not measured directly.
         </p>
         <p>
           On a smoothed fit the coefficient table and its CSV download gain two columns,
-          <code>E_i_lower</code> and <code>E_i_upper</code>: the ±1σ range of each coefficient
+          <code>g_i_lower</code> and <code>g_i_upper</code>: the ±1σ range of each coefficient
           in Pa, the same range the error bars on the spectrum plot show. With smoothing off
           these columns are absent. When the fit has a long-term modulus, the table ends with
           one more row for it, with <code>tau_i</code> shown as <code>inf</code>; its range is the band on the spectrum's long-term modulus line.
@@ -153,7 +153,7 @@
         <p>
           The fitted curves are drawn one decade past your measured window on each side, showing
           an extrapolation of the Prony series as it would be exported.
-          The plotted E(t) includes the
+          The plotted G(t) includes the
           long-term modulus, so past the last relaxation time it levels off at that modulus
           (or heads to zero when there is none). The vertical axes are set from the measured window, so the
           tails can run off the plot.
@@ -169,21 +169,21 @@
           moduli. Three column layouts are accepted:
         </p>
         <ul class="tri-ve-about__list">
-          <li>Frequency · E' · E"</li>
-          <li>Frequency · E' · E" · Error</li>
-          <li>Frequency · E' · E" · E' Error · E" Error</li>
+          <li>Frequency · G' · G"</li>
+          <li>Frequency · G' · G" · Error</li>
+          <li>Frequency · G' · G" · G' Error · G" Error</li>
         </ul>
         <p>
           Tri-VE does not inspect the units of your data. Frequency is assumed to be angular
           frequency in rad/s: the values are used as given, so a file in Hz yields relaxation
-          times, and an E(t) time axis, 2π times too long. Multiply by 2π before uploading if
+          times, and an G(t) time axis, 2π times too long. Multiply by 2π before uploading if
           your instrument reports Hz. A temperature sweep is treated as measured at 1 rad/s. The
-          moduli are passed through unchanged: plots and tables label them E and Pa, but they
+          moduli are passed through unchanged: plots and tables label them G and Pa, but they
           keep whatever units, and whatever kind of modulus, you supply.
         </p>
         <p>
           Error is an <strong>absolute standard deviation in Pa</strong> — the same units as the
-          moduli, not a fraction or a percent. If E' is 1e9 Pa, a 5% uncertainty is
+          moduli, not a fraction or a percent. If G' is 1e9 Pa, a 5% uncertainty is
           <strong>5e7</strong>, not 0.05. Every error value must be greater than zero. Error
           columns set the fit weights <span class="tri-ve-about__eq">(1/σ)</span>, and the Relative Error setting becomes an Error
           Scale that multiplies them. They are not drawn as error bars on the experimental

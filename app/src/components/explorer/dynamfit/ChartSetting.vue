@@ -96,7 +96,7 @@
           <div class="dynamfit-shift-upload">
             <template v-if="!dynamfit.fileUpload">
               <p class="dynamfit-shift-upload__label">
-                Upload a viscoelastic data file (CSV, TSV, or TXT) with {{ cAxisLabel }}, E' (Pa), E" (Pa).
+                Upload a viscoelastic data file (CSV, TSV, or TXT) with {{ cAxisLabel }}, G' (Pa), G" (Pa).
               </p>
               <div class="form__file-input">
                 <div class="md-theme-default">
@@ -139,9 +139,9 @@
                   ignored entirely.
                 </p>
                 <ul class="dynamfit-format__shapes">
-                  <li>{{ cAxisLabel }} · E' · E"</li>
-                  <li>{{ cAxisLabel }} · E' · E" · Error</li>
-                  <li>{{ cAxisLabel }} · E' · E" · E' Error · E" Error</li>
+                  <li>{{ cAxisLabel }} · G' · G"</li>
+                  <li>{{ cAxisLabel }} · G' · G" · Error</li>
+                  <li>{{ cAxisLabel }} · G' · G" · G' Error · G" Error</li>
                 </ul>
                 <p>
                   Units are not checked.
@@ -149,11 +149,11 @@
                     Frequency is taken as angular frequency in rad/s.
                   </template>
                   The moduli keep whatever units and kind of modulus you supply; they are
-                  labelled E and Pa regardless.
+                  labelled G and Pa regardless.
                 </p>
                 <p>
                   Error is an <b>absolute standard deviation in Pa</b> — the same units as
-                  the moduli, not a fraction or a percent. If E' is 1e9 Pa, a 5%
+                  the moduli, not a fraction or a percent. If G' is 1e9 Pa, a 5%
                   uncertainty is <b>5e7</b>, not 0.05.
                 </p>
                 <p>
@@ -393,7 +393,7 @@
         </div>
         <div class="u_display-flex u--layout-flex-column grid_gap-smaller">
           <!-- One widget slot, two modes: the same knob reads as a relative
-               error when the fit synthesizes sigma from |E*|, and as a plain
+               error when the fit synthesizes sigma from |G*|, and as a plain
                multiplier on the file's own error columns when it has them. -->
           <label v-if="cHasErrorColumns" for="errorScaleC" class="md-body-2">
             Error Scale
@@ -408,7 +408,7 @@
             Relative Error (%)
             <HelpPopover label="Relative Error">
               Assumed measurement uncertainty as a percentage: the fit weights each point by
-              ΔE = (Relative Error ÷ 100) × |E*|. Ignored when your file supplies its own
+              ΔG = (Relative Error ÷ 100) × |G*|. Ignored when your file supplies its own
               error column(s).
             </HelpPopover>
           </label>
@@ -894,7 +894,7 @@ const resetAll = async (): Promise<void> => {
 const downloadTitle = (): string => {
   const axis = selectedProperty.value === 'temperature' ? 'temperature (°C)' : 'frequency (rad/s)';
   return (
-    `An example tsv file of 3 columns: ${axis}, E' (Pa), E" (Pa).`
+    `An example tsv file of 3 columns: ${axis}, G' (Pa), G" (Pa).`
   );
 };
 
