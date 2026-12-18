@@ -176,7 +176,7 @@
         <p>
           Tri-VE does not inspect the units of your data. Frequency is assumed to be angular
           frequency in rad/s: the values are used as given, so a file in Hz yields relaxation
-          times, and an G(t) time axis, 2π times too long. Multiply by 2π before uploading if
+          times, and a G(t) time axis, 2π times too long. Multiply by 2π before uploading if
           your instrument reports Hz. A temperature sweep is treated as measured at 1 rad/s. The
           moduli are passed through unchanged: plots and tables label them G and Pa, but they
           keep whatever units, and whatever kind of modulus, you supply.
