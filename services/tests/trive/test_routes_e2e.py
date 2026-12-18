@@ -167,11 +167,11 @@ class TestExtractRoute(unittest.TestCase):
         mytable = json.loads(resp.data)['response']['mytable']
         self.assertTrue(mytable)
         for row in mytable:
-            self.assertIn('E_i_lower', row)
-            self.assertIn('E_i_upper', row)
-            self.assertLess(0.0, row['E_i_lower'])
-            self.assertLessEqual(row['E_i_lower'], row['E_i'])
-            self.assertLessEqual(row['E_i'], row['E_i_upper'])
+            self.assertIn('g_i_lower', row)
+            self.assertIn('g_i_upper', row)
+            self.assertLess(0.0, row['g_i_lower'])
+            self.assertLessEqual(row['g_i_lower'], row['g_i'])
+            self.assertLessEqual(row['g_i'], row['g_i_upper'])
 
     @staticmethod
     def _load_strict(body):
@@ -185,11 +185,11 @@ class TestExtractRoute(unittest.TestCase):
     def test_extract_table_ends_with_the_plateau_row(self):
         """The equilibrium modulus is the last mytable row, i = N and
         tau_i the string 'inf'; with a smoothed fit it carries its +-1 sigma
-        interval, and every row has the same keys. The body is strict
-        JSON."""
+        interval, and every row has the same keys, in the order the table
+        and its CSV show them. The body is strict JSON."""
         for N, smoothness, keys in (
-                (5, 0.0, {'i', 'tau_i', 'E_i'}),
-                (20, 0.3, {'i', 'tau_i', 'E_i', 'E_i_lower', 'E_i_upper'})):
+                (5, 0.0, ['i', 'tau_i', 'g_i']),
+                (20, 0.3, ['i', 'tau_i', 'g_i', 'g_i_lower', 'g_i_upper'])):
             with self.subTest(smoothness=smoothness):
                 resp = self._post(self._freq_body(number_of_prony=N,
                                                   smoothness=smoothness))
@@ -199,15 +199,15 @@ class TestExtractRoute(unittest.TestCase):
                 self.assertEqual(len(plateau), 1)
                 self.assertIs(mytable[-1], plateau[0])
                 self.assertEqual(plateau[0]['i'], N)
-                self.assertGreater(plateau[0]['E_i'], 0.0)
+                self.assertGreater(plateau[0]['g_i'], 0.0)
                 for row in mytable:
-                    self.assertSetEqual(set(row), keys)
-                if 'E_i_lower' in keys:
-                    self.assertLess(0.0, plateau[0]['E_i_lower'])
-                    self.assertLess(plateau[0]['E_i_lower'],
-                                    plateau[0]['E_i'])
-                    self.assertLess(plateau[0]['E_i'],
-                                    plateau[0]['E_i_upper'])
+                    self.assertEqual(list(row), keys)
+                if 'g_i_lower' in keys:
+                    self.assertLess(0.0, plateau[0]['g_i_lower'])
+                    self.assertLess(plateau[0]['g_i_lower'],
+                                    plateau[0]['g_i'])
+                    self.assertLess(plateau[0]['g_i'],
+                                    plateau[0]['g_i_upper'])
 
     def test_request_above_max_prony_still_fits(self):
         """The cap is advisory: any N in the route's 1..100 range fits."""
@@ -235,15 +235,46 @@ class TestExtractRoute(unittest.TestCase):
         upload-data must be an array of row-objects (one dict per data row),
         matching mytable's shape, the contract doc, and the frontend
         TableComponent (which derives columns from Object.keys(rows[0])) — not a
-        dict of columns.
+        dict of columns. The columns name the modulus G, in the file's order.
         """
         resp = self._post(self._freq_body())
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         upload = json.loads(resp.data)['response']['upload-data']
         self.assertIsInstance(upload, list)
         self.assertTrue(upload, 'expected at least one data row')
-        self.assertEqual(set(upload[0]), {'Frequency', 'E Storage', 'E Loss'})
+        self.assertEqual(list(upload[0]), ['Frequency', 'G Storage', 'G Loss'])
         self.assertIsInstance(upload[0]['Frequency'], (int, float))
+
+    def test_temperature_upload_data_names_the_modulus_g(self):
+        """A sweep's Uploaded Data columns read Temperature, G Storage and
+        G Loss."""
+        resp = self._post({
+            'file_name': 'agilus30 (8) Temperature Ramp clean.txt',
+            'domain': 'temperature', 'number_of_prony': 5,
+        })
+        self.assertEqual(resp.status_code, 200, resp.data[:400])
+        upload = json.loads(resp.data)['response']['upload-data']
+        self.assertTrue(upload, 'expected at least one data row')
+        self.assertEqual(list(upload[0]),
+                         ['Temperature', 'G Storage', 'G Loss'])
+
+    def test_charts_name_the_modulus_g_and_the_coefficients_g_i(self):
+        """The response's complex charts title their panels G Storage and
+        G Loss, and the spectrum's y axis reads Prony Coefficient, g_i (Pa)."""
+        resp = self._post(self._freq_body())
+        self.assertEqual(resp.status_code, 200, resp.data[:400])
+        response = json.loads(resp.data)['response']
+        for key, want in (
+                ('complex-chart', {'Modulus=G Storage', 'Modulus=G Loss'}),
+                ('complex-tand-chart',
+                 {'Modulus=G Storage', 'Modulus=tan delta'})):
+            titles = {a.get('text') for a in
+                      response[key]['layout'].get('annotations', [])
+                      if (a.get('text') or '').startswith('Modulus=')}
+            self.assertSetEqual(titles, want, key)
+        spectrum = response['relaxation-spectrum-chart']['layout']
+        self.assertEqual(spectrum['yaxis']['title']['text'],
+                         'Prony Coefficient, gᵢ (Pa)')
 
     def test_mytable_records_have_expected_keys(self):
         # An unsmoothed fit has no covariance, so no bounds columns.
@@ -252,7 +283,7 @@ class TestExtractRoute(unittest.TestCase):
         mytable = json.loads(resp.data)['response']['mytable']
         self.assertIsInstance(mytable, list)
         self.assertTrue(mytable, 'expected at least one Prony coefficient record')
-        self.assertEqual(set(mytable[0]), {'i', 'tau_i', 'E_i'})
+        self.assertEqual(set(mytable[0]), {'i', 'tau_i', 'g_i'})
 
     def _mytable(self, **overrides):
         resp = self._post(self._freq_body(**overrides))
@@ -663,7 +694,7 @@ class TestExtractRouteErrorColumns(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         upload = json.loads(resp.data)['response']['upload-data']
         self.assertEqual(
-            set(upload[0]), {'Frequency', 'E Storage', 'E Loss', 'Error'},
+            set(upload[0]), {'Frequency', 'G Storage', 'G Loss', 'Error'},
         )
 
     def test_per_modulus_error_columns_returns_200_and_are_echoed(self):
@@ -673,7 +704,7 @@ class TestExtractRouteErrorColumns(unittest.TestCase):
         upload = json.loads(resp.data)['response']['upload-data']
         self.assertEqual(
             set(upload[0]),
-            {'Frequency', 'E Storage', 'E Loss', 'E Storage Error', 'E Loss Error'},
+            {'Frequency', 'G Storage', 'G Loss', 'G Storage Error', 'G Loss Error'},
         )
 
     def test_relative_error_zero_returns_400(self):

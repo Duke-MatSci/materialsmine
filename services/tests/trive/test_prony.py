@@ -2146,7 +2146,7 @@ class TestSmoothPronyFitReducedSolver(unittest.TestCase):
         self.assertEqual(len(records),
                          np.count_nonzero(E_i[1:]) + int(E_i[0] != 0))
         for rec in records:
-            self.assertNotEqual(rec['E_i'], 0)
+            self.assertNotEqual(rec['g_i'], 0)
             if rec['tau_i'] != 'inf':
                 np.testing.assert_allclose(rec['tau_i'], tau_i[rec['i']])
 
@@ -2155,23 +2155,23 @@ class TestCoefRecordsBounds(unittest.TestCase):
     """
     With a covariance, each table row carries the +-1 sigma interval of its
     coefficient, [E exp(-s), E exp(s)] in Pa with s capped at six decades;
-    without one the table keeps exactly 'i', 'tau_i' and 'E_i'.
+    without one the table keeps exactly 'i', 'tau_i' and 'g_i'.
     """
 
     TAU = np.logspace(-2, 1, 4)
     E = np.array([1e6, 3e5, 2e7, 4e4])
     # Distinct per term, so a row that reads its neighbour's sigma shows.
     SIGMA = np.array([0.1, 0.4, 0.9, 1.6])
-    BOUND_KEYS = {'E_i_lower', 'E_i_upper'}
+    BOUND_KEYS = {'g_i_lower', 'g_i_upper'}
 
     def _check_bounds(self, records, E, sigma):
         """Row k is term records[k]['i'], with 1-sigma of ln E sigma[i]."""
         for rec in records:
             i = rec['i']
             s = min(sigma[i], _SIGMA_DISPLAY_CAP)
-            self.assertAlmostEqual(rec['E_i'], E[i])
+            self.assertAlmostEqual(rec['g_i'], E[i])
             np.testing.assert_allclose(
-                [rec['E_i_lower'], rec['E_i_upper']],
+                [rec['g_i_lower'], rec['g_i_upper']],
                 [E[i] * np.exp(-s), E[i] * np.exp(s)], rtol=1e-12)
 
     def test_no_covariance_keeps_three_keys(self):
@@ -2179,14 +2179,14 @@ class TestCoefRecordsBounds(unittest.TestCase):
                         _build_coef_records(self.TAU, self.E,
                                             covariance=None)):
             for rec in records:
-                self.assertSetEqual(set(rec), {'i', 'tau_i', 'E_i'})
+                self.assertSetEqual(set(rec), {'i', 'tau_i', 'g_i'})
 
     def test_bounds_are_the_log_normal_interval(self):
         cov = np.diag(self.SIGMA ** 2)
         records = _build_coef_records(self.TAU, self.E, covariance=cov)
         self.assertEqual(len(records), len(self.TAU))
         for rec in records:
-            self.assertSetEqual(set(rec), {'i', 'tau_i', 'E_i'} |
+            self.assertSetEqual(set(rec), {'i', 'tau_i', 'g_i'} |
                                 self.BOUND_KEYS)
         self._check_bounds(records, self.E, self.SIGMA)
 
@@ -2221,15 +2221,15 @@ class TestCoefRecordsBounds(unittest.TestCase):
         records = _build_coef_records(self.TAU, self.E,
                                       covariance=np.diag(sigma ** 2))
         for rec in records:
-            lower, E, upper = rec['E_i_lower'], rec['E_i'], rec['E_i_upper']
+            lower, E, upper = rec['g_i_lower'], rec['g_i'], rec['g_i_upper']
             self.assertTrue(np.isfinite([lower, upper]).all())
             self.assertGreater(lower, 0.0)
             self.assertLessEqual(lower, E)
             self.assertLessEqual(E, upper)
         for rec in records[1:]:
-            self.assertAlmostEqual(rec['E_i_upper'] / rec['E_i'], 1e6,
+            self.assertAlmostEqual(rec['g_i_upper'] / rec['g_i'], 1e6,
                                    delta=1e-6)
-            self.assertAlmostEqual(rec['E_i_lower'] / rec['E_i'], 1e-6,
+            self.assertAlmostEqual(rec['g_i_lower'] / rec['g_i'], 1e-6,
                                    delta=1e-18)
         self._check_bounds(records, self.E, sigma)
 
@@ -2244,7 +2244,7 @@ class TestCoefRecordsBounds(unittest.TestCase):
 class TestCoefRecordsPlateauRow(unittest.TestCase):
     """
     A nonzero equilibrium modulus E_eq gets one table row of its own, last,
-    as {'i': N, 'tau_i': 'inf', 'E_i': E_eq}: 'i' is the next index after the
+    as {'i': N, 'tau_i': 'inf', 'g_i': E_eq}: 'i' is the next index after the
     N decaying terms, so a sort by 'i' keeps it last, and 'inf' is a string
     because stdlib json writes a float inf as Infinity, which JSON.parse
     rejects. With an equilibrium row in the covariance it also carries
@@ -2257,8 +2257,8 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
     E = np.concatenate(([E_EQ], E_TERMS))
     SIGMA = np.array([0.1, 0.4, 0.9, 1.6])
     SIGMA_EQ = 0.7
-    KEYS = {'i', 'tau_i', 'E_i'}
-    BOUND_KEYS = {'E_i_lower', 'E_i_upper'}
+    KEYS = {'i', 'tau_i', 'g_i'}
+    BOUND_KEYS = {'g_i_lower', 'g_i_upper'}
 
     def _correlated_cov(self, sigma_eq=SIGMA_EQ):
         """(N + 1) covariance, equilibrium first, with nonzero cross terms
@@ -2281,7 +2281,7 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
                 last = records[-1]
                 self.assertEqual(last['tau_i'], 'inf')
                 self.assertEqual(last['i'], len(self.TAU))
-                self.assertEqual(last['E_i'], self.E_EQ)
+                self.assertEqual(last['g_i'], self.E_EQ)
                 self.assertEqual([rec['i'] for rec in records],
                                  sorted(rec['i'] for rec in records))
 
@@ -2290,7 +2290,7 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
         self.assertEqual(len(self._plateau_rows(records)), 1)
         self.assertEqual(records[-1],
                          {'i': len(self.TAU), 'tau_i': 'inf',
-                          'E_i': self.E_EQ})
+                          'g_i': self.E_EQ})
 
     def test_plateau_bounds_are_the_log_normal_interval_of_E_eq(self):
         """Only cov[0, 0] sets the interval; the cross terms do not."""
@@ -2301,7 +2301,7 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
         self.assertSetEqual(set(last), self.KEYS | self.BOUND_KEYS)
         s = self.SIGMA_EQ
         np.testing.assert_allclose(
-            [last['E_i_lower'], last['E_i_upper']],
+            [last['g_i_lower'], last['g_i_upper']],
             [self.E_EQ * np.exp(-s), self.E_EQ * np.exp(s)], rtol=1e-12)
 
     def test_plateau_sigma_above_the_cap_is_capped(self):
@@ -2313,9 +2313,9 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
                 self.assertEqual(len(self._plateau_rows(records)), 1)
                 last = records[-1]
                 self.assertTrue(
-                    np.isfinite([last['E_i_lower'], last['E_i_upper']]).all())
+                    np.isfinite([last['g_i_lower'], last['g_i_upper']]).all())
                 np.testing.assert_allclose(
-                    [last['E_i_lower'], last['E_i_upper']],
+                    [last['g_i_lower'], last['g_i_upper']],
                     [self.E_EQ * 1e-6, self.E_EQ * 1e6], rtol=1e-12)
 
     def test_decaying_rows_are_unchanged_by_the_plateau_row(self):

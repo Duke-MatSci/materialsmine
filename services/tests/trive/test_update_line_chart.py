@@ -65,6 +65,27 @@ def _shift_table():
     return {'Temperature': T, 'a_T': 10.0 ** np.linspace(6.0, -6.0, len(T))}
 
 
+# The spectrum's y label: absolute Prony coefficients g_i, in Pa.
+_SPECTRUM_LABEL = 'Prony Coefficient, gᵢ (Pa)'
+
+
+def _facet_titles(fig):
+    """The panel titles plotly express writes, 'Modulus=<value>'."""
+    return {a.get('text') for a in
+            figure_json(fig)['layout'].get('annotations', None) or []
+            if (a.get('text') or '').startswith('Modulus=')}
+
+
+def _hover_facets(fig):
+    """The 'Modulus=<value>' line of every trace's hover text."""
+    found = set()
+    for t in figure_json(fig)['data']:
+        m = re.search(r'Modulus=([^<]*)', t.get('hovertemplate') or '')
+        if m:
+            found.add('Modulus=' + m.group(1))
+    return found
+
+
 class TestUpdateLineChartFrequency(unittest.TestCase):
     """Characterization tests for the frequency-domain branch of update_line_chart."""
 
@@ -91,12 +112,45 @@ class TestUpdateLineChartFrequency(unittest.TestCase):
         self.assertIsInstance(coef_df, list)
         self.assertGreater(len(coef_df), 0)
         for row in coef_df:
-            self.assertLessEqual({'i', 'tau_i', 'E_i'}, set(row))
-            self.assertLessEqual(set(row) - {'i', 'tau_i', 'E_i'},
-                                 {'E_i_lower', 'E_i_upper'})
-            self.assertNotEqual(row['E_i'], 0.0)
+            self.assertLessEqual({'i', 'tau_i', 'g_i'}, set(row))
+            self.assertLessEqual(set(row) - {'i', 'tau_i', 'g_i'},
+                                 {'g_i_lower', 'g_i_upper'})
+            self.assertNotEqual(row['g_i'], 0.0)
         # 'i' values are the original DataFrame indices, all nonnegative
         self.assertTrue(all(row['i'] >= 0 for row in coef_df))
+
+    def test_coefficient_columns_read_i_tau_i_g_i_in_order(self):
+        """The table and its CSV take their headers from the record keys,
+        in order: i, tau_i, g_i, then the g_i bounds; the plateau row too."""
+        for row in self.result[6]:
+            self.assertEqual(
+                list(row), ['i', 'tau_i', 'g_i', 'g_i_lower', 'g_i_upper'])
+
+    def test_complex_panels_name_the_modulus_g(self):
+        """The storage and loss panels read G Storage and G Loss, in their
+        titles and in every trace's hover; the axis stays Modulus (Pa)."""
+        fig1, fig11 = self.result[0], self.result[1]
+        for fig, want in (
+                (fig1, {'Modulus=G Storage', 'Modulus=G Loss'}),
+                (fig11, {'Modulus=G Storage', 'Modulus=tan delta'})):
+            self.assertSetEqual(_facet_titles(fig), want)
+            self.assertSetEqual(_hover_facets(fig), want)
+            self.assertEqual(
+                figure_json(fig)['layout']['yaxis']['title']['text'],
+                'Modulus (Pa)')
+
+    def test_spectrum_axis_names_the_coefficients_g_i(self):
+        """The spectrum's y axis and its dots' hover read Prony Coefficient,
+        g_i (Pa); the relaxation axis keeps Relaxation Modulus (Pa)."""
+        fig3 = figure_json(self.result[3])
+        self.assertEqual(fig3['layout']['yaxis']['title']['text'],
+                         _SPECTRUM_LABEL)
+        dots = next(t for t in fig3['data']
+                    if 'Term Prony' in (t.get('name') or ''))
+        self.assertIn(_SPECTRUM_LABEL + '=%{y}', dots['hovertemplate'])
+        fig2 = figure_json(self.result[2])
+        self.assertEqual(fig2['layout']['yaxis']['title']['text'],
+                         'Relaxation Modulus (Pa)')
 
     def test_fig1_trace_names(self):
         fig1 = self.result[0]
@@ -439,6 +493,21 @@ class TestUpdateLineChartTemperature(unittest.TestCase):
         self.assertFalse(fig4.layout.yaxis2.showticklabels)
         self.assertIsNone(fig4.layout.legend.x)
 
+    def test_temperature_panels_name_the_modulus_g_prime(self):
+        """The sweep's panels read G' and G'', in their titles and in every
+        trace's hover; the axis stays Modulus (Pa)."""
+        result = update_line_chart(
+            self.real_temp_data, number_of_prony=10, smoothness=0.1,
+            fit_settings=True, domain='temperature',
+        )
+        for fig, want in ((result[4], {"Modulus=G'", "Modulus=G''"}),
+                          (result[5], {"Modulus=G'", 'Modulus=tan delta'})):
+            self.assertSetEqual(_facet_titles(fig), want)
+            self.assertSetEqual(_hover_facets(fig), want)
+            self.assertEqual(
+                figure_json(fig)['layout']['yaxis']['title']['text'],
+                'Modulus (Pa)')
+
     def test_Tg_zero_does_not_falsely_trigger_early_exit(self):
         # Regression: a truthy check on Tg treated Tg = 0 °C as missing and
         # dropped users into the empty-figures branch. A Booij–Thoone sweep
@@ -538,6 +607,19 @@ class TestUpdateLineChartBooijThoone(unittest.TestCase):
         if 'typed' not in cls._cache:
             cls._cache['typed'] = cls._bt(cls.dgeba, cls.TG_TYPED)
         return cls._cache['typed']
+
+    def test_shifted_sweep_panels_name_the_modulus_g(self):
+        """A shifted sweep's master-curve panels read G Storage and G Loss,
+        its temperature panels G' and G'', in titles and hovers alike."""
+        result = self._main()
+        for k, want in (
+                (0, {'Modulus=G Storage', 'Modulus=G Loss'}),
+                (1, {'Modulus=G Storage', 'Modulus=tan delta'}),
+                (4, {"Modulus=G'", "Modulus=G''"}),
+                (5, {"Modulus=G'", 'Modulus=tan delta'})):
+            with self.subTest(figure=k):
+                self.assertSetEqual(_facet_titles(result[k]), want)
+                self.assertSetEqual(_hover_facets(result[k]), want)
 
     @staticmethod
     def _expected(data, Tg):
@@ -1395,7 +1477,7 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
             plateau = self._plateau_rows(result[6])
             self.assertEqual(len(plateau), 1)
             np.testing.assert_allclose(
-                [plateau[0]['E_i_lower'], plateau[0]['E_i_upper']],
+                [plateau[0]['g_i_lower'], plateau[0]['g_i_upper']],
                 [lower, upper], rtol=1e-12)
             x = np.concatenate([np.asarray(t.x, dtype=float) for t in band])
             y = np.concatenate([np.asarray(t.y, dtype=float) for t in band])
@@ -1456,7 +1538,7 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
         for result in (self.unsmoothed, self.no_cov):
             self.assertGreater(len(result[6]), 0)
             for row in result[6]:
-                self.assertSetEqual(set(row), {'i', 'tau_i', 'E_i'})
+                self.assertSetEqual(set(row), {'i', 'tau_i', 'g_i'})
 
     def test_table_bounds_match_the_spectrum_error_bars(self):
         # Row 'i' is the pre-filter term index, one dot per tau_i in fig3;
@@ -1470,9 +1552,9 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
                 if row['tau_i'] == 'inf':
                     continue
                 self.assertSetEqual(
-                    set(row), {'i', 'tau_i', 'E_i', 'E_i_lower', 'E_i_upper'})
-                lower, upper = row['E_i_lower'], row['E_i_upper']
-                E = row['E_i']
+                    set(row), {'i', 'tau_i', 'g_i', 'g_i_lower', 'g_i_upper'})
+                lower, upper = row['g_i_lower'], row['g_i_upper']
+                E = row['g_i']
                 self.assertTrue(np.isfinite([lower, upper]).all())
                 self.assertGreater(lower, 0.0)
                 self.assertLessEqual(lower, E)
@@ -1497,12 +1579,12 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
                 last = table[-1]
                 self.assertEqual(last['tau_i'], 'inf')
                 self.assertEqual(last['i'], len(tau_i))
-                np.testing.assert_allclose(last['E_i'], E_i[0], rtol=1e-12)
-                keys = {'i', 'tau_i', 'E_i'}
+                np.testing.assert_allclose(last['g_i'], E_i[0], rtol=1e-12)
+                keys = {'i', 'tau_i', 'g_i'}
                 if cov is not None:
-                    keys |= {'E_i_lower', 'E_i_upper'}
+                    keys |= {'g_i_lower', 'g_i_upper'}
                     np.testing.assert_allclose(
-                        [last['E_i_lower'], last['E_i_upper']],
+                        [last['g_i_lower'], last['g_i_upper']],
                         self._plateau_interval(E_i[0], cov), rtol=1e-12)
                 for row in table:
                     self.assertSetEqual(set(row), keys)
@@ -2442,10 +2524,12 @@ class TestUpdateLineChartValidation(unittest.TestCase):
             self._call(bad, domain='frequency')
 
     def test_zero_storage_error_column_names_that_column(self):
+        # upload_init's keys stay E-named; the message uses the G name the
+        # Uploaded Data table shows for the same column.
         bad = self._freq([1.0, 2.0, 3.0], [100.0, 200.0, 300.0], [10.0, 20.0, 30.0])
         bad['E Storage Error'] = np.asarray([5.0, 0.0, 15.0], float)
         bad['E Loss Error'] = np.asarray([0.5, 1.0, 1.5], float)
-        with self.assertRaisesRegex(ValueError, "'E Storage Error'.*positive"):
+        with self.assertRaisesRegex(ValueError, "'G Storage Error'.*positive"):
             self._call(bad, domain='frequency')
 
     def test_zero_loss_error_column_names_that_column(self):
@@ -2454,7 +2538,7 @@ class TestUpdateLineChartValidation(unittest.TestCase):
         bad = self._freq([1.0, 2.0, 3.0], [100.0, 200.0, 300.0], [10.0, 20.0, 30.0])
         bad['E Storage Error'] = np.asarray([5.0, 10.0, 15.0], float)
         bad['E Loss Error'] = np.asarray([0.5, 0.0, 1.5], float)
-        with self.assertRaisesRegex(ValueError, "'E Loss Error'.*positive"):
+        with self.assertRaisesRegex(ValueError, "'G Loss Error'.*positive"):
             self._call(bad, domain='frequency')
 
     def test_positive_error_columns_pass_validation(self):
@@ -2875,7 +2959,7 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
             freq, es, el, E_stor_std=std, E_loss_std=std,
             N=10, smoothness=0.0, solid=True,
         )
-        coef = {row['i']: row['E_i'] for row in self.result[6]
+        coef = {row['i']: row['g_i'] for row in self.result[6]
                 if row['tau_i'] != 'inf'}
         expected = {i: e for i, e in enumerate(E_i[1:]) if e != 0}
         self.assertEqual(set(coef), set(expected))
