@@ -67,7 +67,7 @@
           </div>
           <TableComponent
             :tableData="upload"
-            :emptyState="tabNotes.upload ?? undefined"
+            :emptyState="tabNotes.upload ? '' : undefined"
             sortBy="i"
           />
 
@@ -85,7 +85,7 @@
           </div>
           <TableComponent
             :tableData="prony"
-            :emptyState="tabNotes.prony ?? undefined"
+            :emptyState="tabNotes.prony ? '' : undefined"
             sortBy="i"
           />
 
