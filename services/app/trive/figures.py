@@ -340,6 +340,13 @@ def _add_ribbons(fig, facets, name=_CREDIBLE_BAND, color=None) -> None:
 # Display only: the series has no terms out there.
 _DRAW_EXTENSION_DECADES = 1.0
 
+# The code names the modulus E; what the user sees names it G.
+SHOWN_COLUMN = {
+    "E'": "G'", "E''": "G''",
+    'E Storage': 'G Storage', 'E Loss': 'G Loss',
+    'E Storage Error': 'G Storage Error', 'E Loss Error': 'G Loss Error',
+}
+
 # Margin added to each end of a pinned y range, as a fraction of its span.
 _PIN_MARGIN = 0.05
 
@@ -403,6 +410,7 @@ def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
         var_name='Modulus',
         value_name="Modulus (Pa)",
     )
+    df_melt["Modulus"] = df_melt["Modulus"].replace(SHOWN_COLUMN)
     df_melt["Type"] = "Experiment"
 
     fig4 = px.line(
@@ -415,17 +423,17 @@ def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
 
     df41_concat = df_melt.copy()
     df41_tand = pd.DataFrame()
-    df41_tand["Temperature"] = df41_concat[df41_concat["Modulus"] == "E''"]["Temperature"]
-    df41_tand["Type"] = df41_concat[df41_concat["Modulus"] == "E''"]["Type"]
+    df41_tand["Temperature"] = df41_concat[df41_concat["Modulus"] == "G''"]["Temperature"]
+    df41_tand["Type"] = df41_concat[df41_concat["Modulus"] == "G''"]["Type"]
     df41_tand["Modulus (Pa)"] = (
-        df41_concat[df41_concat["Modulus"] == "E''"]["Modulus (Pa)"].to_numpy() /
-        df41_concat[df41_concat["Modulus"] == "E'"]["Modulus (Pa)"].to_numpy()
+        df41_concat[df41_concat["Modulus"] == "G''"]["Modulus (Pa)"].to_numpy() /
+        df41_concat[df41_concat["Modulus"] == "G'"]["Modulus (Pa)"].to_numpy()
     )
     df41_tand['Modulus'] = 'tan delta'
     df41_concat = pd.concat([df41_concat, df41_tand], ignore_index=True)
 
     fig41 = px.line(
-        df41_concat[df41_concat['Modulus'] != "E''"],
+        df41_concat[df41_concat['Modulus'] != "G''"],
         x="Temperature", y="Modulus (Pa)",
         facet_col='Modulus',
         color="Type", line_dash="Type",
@@ -471,12 +479,13 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
                                  extend_decades=_DRAW_EXTENSION_DECADES)
     # Units are not inspected: the fit takes the frequency column as angular
     # frequency, so the axes say rad/s; the moduli keep the units and the
-    # kind of modulus supplied, labelled E and Pa regardless.
+    # kind of modulus supplied, labelled G and Pa regardless.
     x_col, y_col, z_col = df.columns[0], df.columns[1], df.columns[2]
     df_melt = pd.melt(
         df, id_vars=[x_col], value_vars=[y_col, z_col],
         var_name='Modulus', value_name="Modulus (Pa)",
     )
+    df_melt["Modulus"] = df_melt["Modulus"].replace(SHOWN_COLUMN)
     df_melt["Type"] = "Experiment"
 
     cx_x, cx_y, cx_z = complex_df.columns[0], complex_df.columns[1], complex_df.columns[2]
@@ -484,6 +493,7 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
         complex_df, id_vars=[cx_x], value_vars=[cx_y, cx_z],
         var_name='Modulus', value_name="Modulus (Pa)",
     )
+    complex_melt["Modulus"] = complex_melt["Modulus"].replace(SHOWN_COLUMN)
     complex_melt["Type"] = f"{N_nz}-Term Prony"
 
     df_concat = pd.concat([df_melt, complex_melt], ignore_index=True)
@@ -499,17 +509,17 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
 
     df11_concat = df_concat.copy()
     df11_tand = pd.DataFrame()
-    df11_tand["Frequency"] = df11_concat[df11_concat["Modulus"] == "E Loss"]["Frequency"]
-    df11_tand["Type"] = df11_concat[df11_concat["Modulus"] == "E Loss"]["Type"]
+    df11_tand["Frequency"] = df11_concat[df11_concat["Modulus"] == "G Loss"]["Frequency"]
+    df11_tand["Type"] = df11_concat[df11_concat["Modulus"] == "G Loss"]["Type"]
     df11_tand["Modulus (Pa)"] = (
-        df11_concat[df11_concat["Modulus"] == "E Loss"]["Modulus (Pa)"].to_numpy() /
-        df11_concat[df11_concat["Modulus"] == "E Storage"]["Modulus (Pa)"].to_numpy()
+        df11_concat[df11_concat["Modulus"] == "G Loss"]["Modulus (Pa)"].to_numpy() /
+        df11_concat[df11_concat["Modulus"] == "G Storage"]["Modulus (Pa)"].to_numpy()
     )
     df11_tand['Modulus'] = 'tan delta'
     df11_concat = pd.concat([df11_concat, df11_tand], ignore_index=True)
 
     fig11 = px.line(
-        df11_concat[df11_concat['Modulus'] != "E Loss"],
+        df11_concat[df11_concat['Modulus'] != "G Loss"],
         x="Frequency", y="Modulus (Pa)",
         log_x=True,
         facet_col='Modulus',
@@ -627,7 +637,7 @@ def _build_relaxation_figures(tau_i: np.ndarray, E_i: np.ndarray, N_nz: int,
         spectrum_df, x="Time", y="E",
         log_x=True, log_y=True,
         color="Type", symbol="Type",
-        labels={"Time": "Relaxation Time, 𝜏 (s)", "E": "Prony Coefficient, Eᵢ (Pa)"},
+        labels={"Time": "Relaxation Time, 𝜏 (s)", "E": "Prony Coefficient, gᵢ (Pa)"},
     )
     plateau = solid and E_i[0] > 0
     if plateau:
@@ -699,9 +709,9 @@ def _build_coef_records(tau_i: np.ndarray, E_i: np.ndarray,
             row first.
 
     Returns:
-        list: List of dicts with keys 'i', 'tau_i', 'E_i' — one per nonzero
+        list: List of dicts with keys 'i', 'tau_i', 'g_i' — one per nonzero
         coefficient, with 'i' the original (pre-filter) index. With a
-        covariance, also 'E_i_lower' and 'E_i_upper': the 1-sigma interval
+        covariance, also 'g_i_lower' and 'g_i_upper': the 1-sigma interval
         fig3 draws as error bars, in Pa. A nonzero equilibrium modulus adds
         a last row with 'i' = len(tau_i) and 'tau_i' the string 'inf'; its
         bounds are fig3's long-term-modulus band, collapsed onto E_eq when
@@ -710,19 +720,19 @@ def _build_coef_records(tau_i: np.ndarray, E_i: np.ndarray,
     """
     N = len(tau_i)
     E_terms = np.asarray(E_i, dtype=float)[len(E_i) - N:]
-    coef_df = pd.DataFrame({"tau_i": tau_i, "E_i": E_terms})
+    coef_df = pd.DataFrame({"tau_i": tau_i, "g_i": E_terms})
     if covariance is not None:
         sigma_log = sigma_log_coefficients(covariance)
-        coef_df["E_i_lower"], coef_df["E_i_upper"] = coefficient_bounds(
+        coef_df["g_i_lower"], coef_df["g_i_upper"] = coefficient_bounds(
             E_terms, sigma_log[-N:])
-    coef_df = coef_df[coef_df.E_i != 0].reset_index(drop=False)
+    coef_df = coef_df[coef_df.g_i != 0].reset_index(drop=False)
     coef_df = coef_df.rename(columns={'index': 'i'})
     records = coef_df.to_dict("records")
     if len(E_i) == N + 1 and E_i[0] > 0:
-        row = {'i': N, 'tau_i': 'inf', 'E_i': float(E_i[0])}
+        row = {'i': N, 'tau_i': 'inf', 'g_i': float(E_i[0])}
         if covariance is not None:
             sigma_log_eq = sigma_log[0] if len(sigma_log) == N + 1 else 0.0
-            row['E_i_lower'], row['E_i_upper'] = _plateau_bounds(
+            row['g_i_lower'], row['g_i_upper'] = _plateau_bounds(
                 E_i[0], sigma_log_eq)
         records.append(row)
     return records

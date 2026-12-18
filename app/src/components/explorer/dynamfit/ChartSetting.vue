@@ -830,7 +830,7 @@ const cHasErrorColumns = computed<boolean>(() => {
   const cols = Object.keys(rows[0] ?? {});
   return (
     cols.includes('Error') ||
-    (cols.includes('E Storage Error') && cols.includes('E Loss Error'))
+    (cols.includes('G Storage Error') && cols.includes('G Loss Error'))
   );
 });
 

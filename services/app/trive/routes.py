@@ -10,6 +10,7 @@ from app.trive import (
 )
 from app.utils.util import token_required, upload_init, request_logger, log_errors
 from app.config import Config
+from app.trive.figures import SHOWN_COLUMN
 
 trive = Blueprint("trive", __name__, url_prefix="/tri-ve")
 
@@ -217,6 +218,7 @@ def extract_data_from_file(request_id):
                 estimate_warnings.append(warning)
 
         # Assuming the update_line_chart function returns values in a specific order
+        shown_keys = [SHOWN_COLUMN.get(k, k) for k in uploadData]
         result = update_line_chart(uploadData, number_of_prony, smoothness,
                                    fit_settings, domain,
                                    relative_error=relative_error,
@@ -270,7 +272,7 @@ def extract_data_from_file(request_id):
                 # gate this field off). Plot traces are already thinned in
                 # update_line_chart; fix if broadband data becomes more common.
                 "upload-data": [
-                    dict(zip(uploadData, row))
+                    dict(zip(shown_keys, row))
                     for row in zip(*(col.tolist() for col in uploadData.values()))
                 ],
                 "Tg": Tg,

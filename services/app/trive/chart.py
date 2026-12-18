@@ -25,6 +25,7 @@ from .tts import (SHIFT_TABLE_EDGE_TOLERANCE,
                   tts_frequency_to_temperature_V2,
                   tts_temperature_to_frequency_V2)
 from .figures import (
+    SHOWN_COLUMN,
     _annotate_decimation,
     _annotate_fit_quality,
     _annotate_grid_suggestion,
@@ -134,7 +135,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             Empty under the same condition as fig4.
         coef_df (List[Dict[str, Union[float, int]]]): The coefficients
             (see _build_coef_records); with a covariance each row also
-            carries its 1-sigma bounds, 'E_i_lower' and 'E_i_upper'.
+            carries its 1-sigma bounds, 'g_i_lower' and 'g_i_upper'.
         fig5 (plotly.graph_objects.Figure): The shift-factor figure (a_T vs
             Temperature): uploaded shift factors as markers, or
             Booij-Thoone's a_T as markers.
@@ -187,7 +188,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     for col in ('Error', 'E Storage Error', 'E Loss Error'):
         if col in df.columns and np.any(df[col].to_numpy() <= 0):
             raise ValueError(
-                f"All '{col}' values in the uploaded file must be positive. "
+                f"All '{SHOWN_COLUMN.get(col, col)}' values in the uploaded file must be positive. "
                 "Error columns are absolute standard deviations in the same "
                 "units as the moduli and are used as 1/sigma fit weights, so "
                 "zero or negative entries are undefined."
@@ -252,7 +253,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             empty = go.Figure()
             return _ChartResult((
                 empty, empty, empty, empty, fig4, fig41,
-                pd.DataFrame(columns=["tau_i", "E_i"]).to_dict("records"),
+                pd.DataFrame(columns=["tau_i", "g_i"]).to_dict("records"),
                 shift_fig, shift_records, None, [],
             ), None)
 
