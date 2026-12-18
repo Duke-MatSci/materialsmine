@@ -80,8 +80,8 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
             "temperatures.")
     if not T.min() <= T_ref <= T.max():
         raise ValueError(
-            f"The reference temperature {T_ref:g} lies outside the sweep's "
-            f"temperatures ({T.min():g} to {T.max():g}).")
+            f"The reference temperature {T_ref:g} °C lies outside the "
+            f"sweep's temperatures ({T.min():g} to {T.max():g} °C).")
 
     log_E = np.log10(np.hypot(E_stor, E_loss))
     delta = np.arctan2(E_loss, E_stor)

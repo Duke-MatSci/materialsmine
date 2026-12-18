@@ -1062,13 +1062,16 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
     def test_typed_tg_outside_the_sweep_or_where_the_loss_is_low_is_400(
             self):
         """Tg 0 (typed, not blank) and 250 lie outside DGEBA-IPDA's sweep;
-        at 199.38 tan delta is below the floor. Each is a 400 saying so."""
+        at 199.38 tan delta is below the floor. Each is a 400 saying so,
+        naming the temperature in °C."""
         for Tg in (0, 250.0):
             with self.subTest(Tg=Tg):
                 message = self._refused(self._post(self.DGEBA, Tg=Tg))
                 self.assertIn('outside', message)
+                self.assertIn(f'{Tg:g} °C', message)
         message = self._refused(self._post(self.DGEBA, Tg=199.38))
         self.assertIn('loss', message.lower())
+        self.assertIn('199.38 °C', message)
 
     def test_peakless_sweep_returns_400_about_the_missing_peak(self):
         """With no tan delta peak an estimated reference is a 400 that

@@ -181,9 +181,9 @@ def tts_temperature_to_frequency_V2(temp_sweep_data, shift_model, *,
         in_window = booij_thoone_window(T, E_stor, E_loss, Tg)
         if not np.any(in_window):
             raise ValueError(
-                f"The loss at the reference temperature {Tg:g} is too low to "
-                "refer to (tan δ below the Booij–Thoone floor); pick a "
-                "reference nearer the loss peak."
+                f"The loss at the reference temperature {Tg:g} °C is too "
+                "low to refer to (tan δ below the Booij–Thoone floor); pick "
+                "a reference nearer the loss peak."
             )
         with np.errstate(over='ignore'):
             a_T = np.power(10.0, log_a_T)
