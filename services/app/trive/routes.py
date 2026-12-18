@@ -8,9 +8,9 @@ from app.trive import (
     update_line_chart, estimate_tg,
     SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT, BT_FREQUENCY_DOMAIN_MESSAGE,
 )
+from app.trive.figures import SHOWN_COLUMN
 from app.utils.util import token_required, upload_init, request_logger, log_errors
 from app.config import Config
-from app.trive.figures import SHOWN_COLUMN
 
 trive = Blueprint("trive", __name__, url_prefix="/tri-ve")
 
@@ -218,7 +218,6 @@ def extract_data_from_file(request_id):
                 estimate_warnings.append(warning)
 
         # Assuming the update_line_chart function returns values in a specific order
-        shown_keys = [SHOWN_COLUMN.get(k, k) for k in uploadData]
         result = update_line_chart(uploadData, number_of_prony, smoothness,
                                    fit_settings, domain,
                                    relative_error=relative_error,
@@ -242,6 +241,7 @@ def extract_data_from_file(request_id):
         }
         
         # Constructing the data dictionary
+        shown_keys = [SHOWN_COLUMN.get(k, k) for k in uploadData]
         data = {
             "multi": True,
             "response": {

@@ -187,8 +187,9 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     # preview path, which returns early below without ever reaching the fit.
     for col in ('Error', 'E Storage Error', 'E Loss Error'):
         if col in df.columns and np.any(df[col].to_numpy() <= 0):
+            shown = SHOWN_COLUMN.get(col, col)
             raise ValueError(
-                f"All '{SHOWN_COLUMN.get(col, col)}' values in the uploaded file must be positive. "
+                f"All '{shown}' values in the uploaded file must be positive. "
                 "Error columns are absolute standard deviations in the same "
                 "units as the moduli and are used as 1/sigma fit weights, so "
                 "zero or negative entries are undefined."

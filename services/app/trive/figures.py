@@ -393,15 +393,15 @@ def _pin_y_ranges(fig, lo: float, hi: float) -> None:
 
 def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
     """
-    Build E vs Temperature and tan-delta vs Temperature figures.
+    Build G vs Temperature and tan-delta vs Temperature figures.
 
     Parameters:
         temp_sweep_data (pd.DataFrame): Frame with columns
             ['Temperature', "E'", "E''"]; extra columns are ignored.
 
     Returns:
-        tuple: (fig4, fig41) where fig4 is the E' / E'' line plot in
-        Temperature and fig41 is the E' / tan-delta line plot in Temperature.
+        tuple: (fig4, fig41) where fig4 is the G' / G'' line plot in
+        Temperature and fig41 is the G' / tan-delta line plot in Temperature.
     """
     df_melt = pd.melt(
         temp_sweep_data,
@@ -450,7 +450,7 @@ def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
 def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
                            N_nz: int, covariance=None, noise=None) -> tuple:
     """
-    Build E vs frequency and tan-delta vs frequency figures with Prony overlay.
+    Build G vs frequency and tan-delta vs frequency figures with Prony overlay.
 
     The overlay and its ribbons run _DRAW_EXTENSION_DECADES past
     1/max(tau_i)..1/min(tau_i) on each side; the y ranges are pinned to
@@ -472,8 +472,8 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
             both figures also carry +-1 sigma prediction ribbons.
 
     Returns:
-        tuple: (fig1, fig11) where fig1 is E' / E'' vs Frequency and fig11 is
-        E' / tan-delta vs Frequency.
+        tuple: (fig1, fig11) where fig1 is G Storage / G Loss vs Frequency and
+        fig11 is G Storage / tan-delta vs Frequency.
     """
     complex_df = compute_complex(tau_i, E_i,
                                  extend_decades=_DRAW_EXTENSION_DECADES)

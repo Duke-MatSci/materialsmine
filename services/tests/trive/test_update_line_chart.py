@@ -155,7 +155,7 @@ class TestUpdateLineChartFrequency(unittest.TestCase):
     def test_fig1_trace_names(self):
         fig1 = self.result[0]
         names = [t.name for t in fig1.data]
-        # Two facets (E Storage, E Loss) × two colors (Experiment + N-Term Prony)
+        # Two facets (G Storage, G Loss) × two colors (Experiment + N-Term Prony)
         self.assertEqual(names.count('Experiment'), 2)
         self.assertEqual(sum(1 for n in names if 'Term Prony' in n), 2)
 
@@ -2150,7 +2150,7 @@ class TestExtendedFigureAxisPin(unittest.TestCase):
                                       f'fig1 {yaxis}')
 
     def test_tan_delta_figure_ranges_bracket_the_in_window_content(self):
-        """The E' panel is log (range in log10 units), tan delta linear."""
+        """The G Storage panel is log (range in log10 units), tan delta linear."""
         for result, (tau_i, _, _) in self.runs:
             lo, hi = _frequency_window(tau_i)
             fig11 = result[1]
