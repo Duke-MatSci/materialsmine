@@ -93,8 +93,8 @@ export function figureRoom(
  * Height of a Tri-VE plot area in px: PLOT_AREA_RATIO of its width, capped so the whole figure
  * ends FIGURE_BOTTOM_GAP above the window bottom, and never below MIN_PLOT_AREA_HEIGHT.
  *
- * The room is the distance in px from the figure's top to the window bottom on the page's first
- * screen (content scrolled to the top, toolbar shown), so the cap does not change on scroll.
+ * The room is the one figureRoom gives, measured on the page's first screen (content scrolled to
+ * the top, toolbar shown), so the cap does not change on scroll.
  *
  * The floor wins over the cap, because in a very short window scrolling beats an unreadable
  * plot. The result is not rounded; callers round the figure height they set.

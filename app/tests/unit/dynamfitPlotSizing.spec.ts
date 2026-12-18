@@ -221,8 +221,8 @@ describe('splitChart', () => {
   });
 });
 
-// The third argument of the sizing rules is the room in px from the figure's top, on the page's
-// first screen, to the bottom of the window. At 1920×940 the Complex figure starts 364 px down
+// The third argument of the sizing rules is the room in px figureRoom gives: at desktop widths, from the figure's top on the page's
+// first screen to the bottom of the window. At 1920×940 the Complex figure starts 364 px down
 // (576 px of room) and the Relaxation figure, with no notices above it, 342 px down (598 px).
 describe('targetPlotHeight', () => {
   it('makes the plot area 0.6 of its width when the window has room', () => {
