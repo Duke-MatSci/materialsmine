@@ -917,8 +917,8 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
 
     _orig_files_dir = None
     _tmpdir = None
-    DGEBA = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
-    DGEBA_TABLE = 'dgeba-ipd-wide-bar-170C_shiftfactors.tsv'
+    DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
+    DGEBA_TABLE = 'dgeba-ipda-wide-bar-170C_shiftfactors.tsv'
     MASTER = 'agilus30 (8) master curve 20C.txt'
     MASTER_TABLE = 'agilus30 (8) shift factors 20C clean.txt'
     EDGE = 'bt_edge_peak.tsv'

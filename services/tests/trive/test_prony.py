@@ -2656,7 +2656,7 @@ BUNDLED_MASTER_CURVES = (
     'PMMA-R09-master-clean-148C.csv',
     'VeroCyan-80C_mastercurve.tsv',
     'agilus30-20C_mastercurve.tsv',
-    'dgeba-ipd-wide-bar-170C_mastercurve.tsv',
+    'dgeba-ipda-wide-bar-170C_mastercurve.tsv',
     'fisher-polycarbonate-150C_mastercurve.csv',
 )
 

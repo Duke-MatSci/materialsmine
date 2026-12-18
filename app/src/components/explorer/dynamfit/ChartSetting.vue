@@ -694,8 +694,8 @@ const allPolymerFiles = [
     domain: 'frequency',
   },
   {
-    path: '/docs/dynamfit/dgeba-ipd-wide-bar-170C_mastercurve.tsv',
-    label: 'DGEBA-IPD (170°C)',
+    path: '/docs/dynamfit/dgeba-ipda-wide-bar-170C_mastercurve.tsv',
+    label: 'DGEBA-IPDA (170°C)',
     domain: 'frequency',
   },
   {
@@ -729,8 +729,8 @@ const allPolymerFiles = [
     domain: 'temperature',
   },
   {
-    path: '/docs/dynamfit/dgeba-ipd-wide-bar-1Hz_temp.tsv',
-    label: 'DGEBA-IPD (1Hz)',
+    path: '/docs/dynamfit/dgeba-ipda-wide-bar-1Hz_temp.tsv',
+    label: 'DGEBA-IPDA (1Hz)',
     domain: 'temperature',
   },
   {

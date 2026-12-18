@@ -53,7 +53,7 @@ ACCEPTANCE = {
         42: (3.67, 2.219147, 2.219147),
         84: (37.70, -1.869626, -1.806636),
     },
-    'dgeba-ipd-wide-bar-1Hz_temp.tsv': {
+    'dgeba-ipda-wide-bar-1Hz_temp.tsv': {
         0: (99.97, 11.085078, 11.085078),
         47: (155.74, 3.469396, 3.469396),
         90: (195.98, -4.731013, -3.397973),
@@ -67,7 +67,7 @@ WINDOW_KEPT = {
     'PETMP-TATATO-OLD-wide-bar-1Hz_temp.tsv': 75,
     'PMMA-R09-1Hz_temp-sweep-clean.csv': 75,
     'agilus30-1Hz_temp.tsv': 85,
-    'dgeba-ipd-wide-bar-1Hz_temp.tsv': 91,
+    'dgeba-ipda-wide-bar-1Hz_temp.tsv': 91,
 }
 
 

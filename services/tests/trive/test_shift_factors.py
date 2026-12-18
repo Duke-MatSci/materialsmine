@@ -245,7 +245,7 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
     """The 'BT' (Booij-Thoone) shift model: a_T from the sweep's own moduli,
     referred to Tg."""
 
-    DGEBA = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
+    DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
     PMMA = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
 
     def _log10_by_row(self, result):
@@ -416,8 +416,8 @@ class TestTtsTemperatureToFrequencyV2ShiftTable(unittest.TestCase):
          'PMMA-R09-shift-factors-148C.csv', 59, (97.19, 170.15)),
         ('agilus30-1Hz_temp.tsv', 'agilus30-20C_shiftfactors.tsv',
          85, (-30.03, None)),
-        ('dgeba-ipd-wide-bar-1Hz_temp.tsv',
-         'dgeba-ipd-wide-bar-170C_shiftfactors.tsv', 91, (99.97, 195.98)),
+        ('dgeba-ipda-wide-bar-1Hz_temp.tsv',
+         'dgeba-ipda-wide-bar-170C_shiftfactors.tsv', 91, (99.97, 195.98)),
     )
 
     @staticmethod
@@ -752,8 +752,8 @@ class TestTtsFrequencyToTemperatureV2ShiftTableRange(unittest.TestCase):
          40, (122.8, 167.7)),
         ('agilus30-20C_mastercurve.tsv', 'agilus30-20C_shiftfactors.tsv',
          430, (-29.9, 69.9)),
-        ('dgeba-ipd-wide-bar-170C_mastercurve.tsv',
-         'dgeba-ipd-wide-bar-170C_shiftfactors.tsv', 517, (105.1, 194.7)),
+        ('dgeba-ipda-wide-bar-170C_mastercurve.tsv',
+         'dgeba-ipda-wide-bar-170C_shiftfactors.tsv', 517, (105.1, 194.7)),
     )
 
     @staticmethod

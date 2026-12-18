@@ -555,9 +555,9 @@ class TestUpdateLineChartBooijThoone(unittest.TestCase):
     sweep's kept temperatures.
     """
 
-    DGEBA = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
+    DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
     VEROCYAN = 'VeroCyan-1Hz_temp.tsv'
-    TABLE = 'dgeba-ipd-wide-bar-170C_shiftfactors.tsv'
+    TABLE = 'dgeba-ipda-wide-bar-170C_shiftfactors.tsv'
     # DGEBA-IPDA at its tan delta peak keeps rows 0-90 of 95; the hottest
     # kept row sits at 195.98 C.
     N_ROWS = 95
@@ -900,8 +900,8 @@ class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
     PMMA_SWEEP = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
     PMMA_TABLE = 'PMMA-R09-shift-factors-148C.csv'
     PMMA_MASTER = 'PMMA-R09-master-clean-148C.csv'
-    DGEBA_SWEEP = 'dgeba-ipd-wide-bar-1Hz_temp.tsv'
-    DGEBA_TABLE = 'dgeba-ipd-wide-bar-170C_shiftfactors.tsv'
+    DGEBA_SWEEP = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
+    DGEBA_TABLE = 'dgeba-ipda-wide-bar-170C_shiftfactors.tsv'
     VEROCYAN_MASTER = 'VeroCyan-80C_mastercurve.tsv'
     VEROCYAN_TABLE = 'VeroCyan-80C_shiftfactors.tsv'
     # PMMA's table spans 97.53-169.35 C: 16 of its 75 sweep rows lie more
