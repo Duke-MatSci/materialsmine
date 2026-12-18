@@ -72,27 +72,45 @@ export function buildShiftTransformFields (
   return fields;
 }
 
-export type ResultTab = ShiftDomain | 'shift';
+export type ResultTab =
+  | ShiftDomain
+  | 'shift'
+  | 'relaxation'
+  | 'spectrum'
+  | 'prony'
+  | 'upload';
+
+const FIT_TAB_PURPOSES: Partial<Record<ResultTab, string>> = {
+  relaxation: 'compute the relaxation modulus from this temperature data',
+  spectrum: 'compute the discrete spectrum from this temperature data',
+  prony: 'compute the Prony coefficients from this temperature data',
+};
 
 export interface BlankTabInputs {
-  domain: ShiftDomain;
+  // Null while no data is loaded.
+  domain: ShiftDomain | null;
   tab: ResultTab;
   transformMethod: 'none' | ShiftSource;
   shiftFile?: string | null;
   built: boolean;
 }
 
-// Say what a blank result tab still needs: ω-T ticked, a shift factor
+// Say what a blank result tab still needs: data, ω-T ticked, a shift factor
 // source that can run, or an Update. Null when the tab has nothing missing.
 export function blankTabNote (inputs: BlankTabInputs): string | null {
   const { domain, tab, transformMethod, built } = inputs;
-  if (built || tab === domain) return null;
-  const purpose =
-    tab === 'shift'
+  if (domain === null) {
+    return 'Choose a data source in the settings panel to begin.';
+  }
+  if (built || tab === domain || tab === 'upload') return null;
+  const fitPurpose = FIT_TAB_PURPOSES[tab];
+  if (fitPurpose && domain === 'frequency') return null;
+  const purpose = fitPurpose ??
+    (tab === 'shift'
       ? 'see the shift factors applied to this data'
       : domain === 'temperature'
         ? 'compute the frequency response from this temperature data'
-        : 'compute the temperature response from this frequency data';
+        : 'compute the temperature response from this frequency data');
   if (transformMethod === 'none') {
     return domain === 'temperature'
       ? `Check ω-T Transformation in the settings panel to ${purpose}.`

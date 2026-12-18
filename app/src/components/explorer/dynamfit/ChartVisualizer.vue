@@ -9,27 +9,48 @@
         @md-changed="onTabChanged"
       >
         <md-tab id="tab-home" md-label="Complex (ω)" class="u_relative">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.frequency">
+            <b>Note:</b> {{ tabNotes.frequency }}
+          </div>
           <PlotlyView :chart="dynamfitData['complex-chart']" key="1" />
         </md-tab>
         <md-tab id="tab-exp" md-label="Storage (ω), tan(δ)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.frequency">
+            <b>Note:</b> {{ tabNotes.frequency }}
+          </div>
           <PlotlyView :chart="dynamfitData['complex-tand-chart']" key="2" />
         </md-tab>
         <md-tab id="tab-temp-new" md-label="Complex (T)" class="u_relative">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.temperature">
+            <b>Note:</b> {{ tabNotes.temperature }}
+          </div>
           <PlotlyView :chart="dynamfitData['complex-temp-chart']" key="3" />
         </md-tab>
         <md-tab id="tab-temp" md-label="Storage (T), tan(δ)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.temperature">
+            <b>Note:</b> {{ tabNotes.temperature }}
+          </div>
           <PlotlyView :chart="dynamfitData['temp-tand-chart']" key="4" />
         </md-tab>
         <md-tab id="tab-relax" md-label="Relaxation (t)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.relaxation">
+            <b>Note:</b> {{ tabNotes.relaxation }}
+          </div>
           <PlotlyView :chart="dynamfitData['relaxation-chart']" key="5" />
         </md-tab>
         <md-tab id="tab-spec" md-label="Discrete Spectrum">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.spectrum">
+            <b>Note:</b> {{ tabNotes.spectrum }}
+          </div>
           <PlotlyView :chart="dynamfitData['relaxation-spectrum-chart']" key="6" />
         </md-tab>
         <!-- Unicode has no subscript capital T, so the tab settles for the
              plain-text ₜ. The figure axis itself gets a true <sub>T</sub>
              (plotly renders HTML). -->
         <md-tab id="tab-shift" md-label="Shift Factor, aₜ(T)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.shift">
+            <b>Note:</b> {{ tabNotes.shift }}
+          </div>
           <PlotlyView :chart="dynamfitData['shift-chart']" key="7" />
 
           <button
@@ -41,7 +62,14 @@
           </button>
         </md-tab>
         <md-tab id="tab-upload" md-label="Uploaded Data">
-          <TableComponent :tableData="upload" sortBy="i" />
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.upload">
+            <b>Note:</b> {{ tabNotes.upload }}
+          </div>
+          <TableComponent
+            :tableData="upload"
+            :emptyState="tabNotes.upload ?? undefined"
+            sortBy="i"
+          />
 
           <button
             class="md-button btn btn--primary u--b-rad"
@@ -52,7 +80,14 @@
           </button>
         </md-tab>
         <md-tab id="tab-Prony" md-label="Prony Coeff">
-          <TableComponent :tableData="prony" sortBy="i" />
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.prony">
+            <b>Note:</b> {{ tabNotes.prony }}
+          </div>
+          <TableComponent
+            :tableData="prony"
+            :emptyState="tabNotes.prony ?? undefined"
+            sortBy="i"
+          />
 
           <button
             class="md-button btn btn--primary u--b-rad"
@@ -101,12 +136,6 @@
       selected shift factors
     </div>
 
-    <!-- The cross-domain and shift-factor charts are only built once a shift
-         transform has run. Say what the blank tab is still missing rather
-         than leaving the user staring at it. -->
-    <div class="dynamfit-note dynamfit-note--below" v-if="blankNote">
-      <b>Note:</b> {{ blankNote }}
-    </div>
   </div>
 </template>
 
@@ -114,7 +143,11 @@
 import { computed, ref, watch } from 'vue';
 import { useStore } from 'vuex';
 import PlotlyView from '@/components/explorer/PlotlyView.vue';
-import { blankTabNote, type ResultTab } from '@/composables/useDynamfitShiftSource';
+import {
+  blankTabNote,
+  type ResultTab,
+  type ShiftDomain
+} from '@/composables/useDynamfitShiftSource';
 import TableComponent from '@/components/explorer/TableComponent.vue';
 import { downloadCsv, toCsvBaseName } from '@/composables/useCsvDownload';
 
@@ -195,31 +228,37 @@ const shiftChartBuilt = computed(() => chartHasTraces('shift-chart'));
 
 const onFreqTab = computed(() => ['tab-home', 'tab-exp'].includes(activeTab.value));
 const onTempTab = computed(() => ['tab-temp-new', 'tab-temp'].includes(activeTab.value));
-const onShiftTab = computed(() => activeTab.value === 'tab-shift');
 
 const dynamfit = computed(() => store.getters['explorer/dynamfit']);
 
-const blankNote = computed(() => {
-  const domain = isTempData.value ? 'temperature' : isFrequencyData.value ? 'frequency' : null;
-  if (!domain) return null;
-  let tab: ResultTab;
-  let built: boolean;
-  if (onShiftTab.value) {
-    [tab, built] = ['shift', shiftChartBuilt.value];
-  } else if (onFreqTab.value) {
-    [tab, built] = ['frequency', freqChartsBuilt.value];
-  } else if (onTempTab.value) {
-    [tab, built] = ['temperature', tempChartsBuilt.value];
-  } else {
-    return null;
+const dataLoaded = computed(() =>
+  Object.keys(dynamfitData.value ?? {}).some((key) => key.endsWith('-chart'))
+);
+
+// Each tab's note is decided with that tab's own built flag, so the default
+// tab has its note before md-tabs reports an active tab.
+const tabNotes = computed<Partial<Record<ResultTab, string | null>>>(() => {
+  const domain = dataLoaded.value ? (dynamfitDomain.value as ShiftDomain) : null;
+  const built: Record<ResultTab, boolean> = {
+    frequency: freqChartsBuilt.value,
+    temperature: tempChartsBuilt.value,
+    shift: shiftChartBuilt.value,
+    relaxation: chartHasTraces('relaxation-chart'),
+    spectrum: chartHasTraces('relaxation-spectrum-chart'),
+    prony: prony.value.length > 0,
+    upload: upload.value.length > 0
+  };
+  const notes: Partial<Record<ResultTab, string | null>> = {};
+  for (const tab of Object.keys(built) as ResultTab[]) {
+    notes[tab] = blankTabNote({
+      domain,
+      tab,
+      transformMethod: store.getters['explorer/getDynamfitTransformMethod'],
+      shiftFile: store.getters['explorer/getDynamfitManualFile'],
+      built: built[tab]
+    });
   }
-  return blankTabNote({
-    domain,
-    tab,
-    transformMethod: store.getters['explorer/getDynamfitTransformMethod'],
-    shiftFile: store.getters['explorer/getDynamfitManualFile'],
-    built
-  });
+  return notes;
 });
 const fileUpload = computed(() => dynamfit.value?.fileUpload || '');
 
