@@ -53,9 +53,10 @@
           temperature, and — through the Prony series — against time.
         </p>
         <p>
-          The reference temperature is where a<sub>T</sub> = 1. Booij–Thoone uses the tan δ peak
-          unless you type one. Rows where tan δ falls below 0.005 are left out, with a notice,
-          because there the shift factors are too sensitive to noise. With a shift-factor file,
+          The reference temperature T<sub>ref</sub> is where a<sub>T</sub> = 1. Booij–Thoone uses
+          the tan δ peak as T<sub>ref</sub> unless you type one in the T<sub>ref</sub> box; ticking
+          <em>Use tan δ peak</em> asks for the peak outright. Rows where tan δ falls below 0.005
+          are left out, with a notice, because there the shift factors are too sensitive to noise. With a shift-factor file,
           sweep rows more than 1 °C beyond the file's temperatures are left out, with a notice;
           in a master curve's temperature view, points beyond the file's a<sub>T</sub> range are
           left out, with a notice, rather than piled up at its end temperatures; and equal
@@ -65,8 +66,8 @@
           If you want WLF, a hybrid WLF/Arrhenius model or any other model, compute its
           a<sub>T</sub> as a column and upload it as a shift-factor file. To give a master curve a
           temperature view, run Booij–Thoone on a temperature sweep of the same material with
-          the master curve's reference temperature typed, download its shift factors, and upload
-          them with the master curve.
+          T<sub>ref</sub> set to the master curve's reference temperature, download its shift
+          factors, and upload them with the master curve.
         </p>
         <p>
           Measured against the shift factors of the five bundled temperature sweeps (both referred

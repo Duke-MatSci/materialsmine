@@ -493,9 +493,9 @@
           <!-- Booij–Thoone's one setting: where a_T = 1. -->
           <div v-if="isBT" class="u--layout-flex u--layout-flex-justify-sb">
             <md-field class="dynamfit-field--half">
+              <label>T<sub>ref</sub> (°C)</label>
               <md-input
                 v-model="referenceTemperature"
-                :placeholder="referencePlaceholder"
                 :disabled="referenceEstimated"
               ></md-input>
             </md-field>
@@ -503,7 +503,7 @@
               v-model="referenceEstimated"
               class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
             >
-              Use Estimated
+              Use tan δ peak
             </md-checkbox>
           </div>
 
@@ -812,12 +812,6 @@ const cAxisLabel = computed(() =>
 const isFrequencyDomain = computed(() => selectedProperty.value === 'frequency');
 
 const cShiftSources = computed(() => shiftSourcesFor(selectedProperty.value as ShiftDomain));
-
-const referencePlaceholder = computed(() =>
-  referenceEstimated.value
-    ? 'Reference temperature (°C, tan δ peak)'
-    : 'Reference temperature (°C; blank = tan δ peak)'
-);
 
 // Error columns are only known WITH the fit response: upload-data echoes every
 // column upload_init produced, keyed by name. Before the first response
