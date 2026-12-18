@@ -216,7 +216,8 @@ const isTempData = computed(() => {
 
 // A chart key is always present in the response; what varies is whether it
 // carries any traces. The server returns an empty figure for the cross-domain
-// charts when no ω-T transform was requested.
+// charts when no ω-T transform was requested, and for a temperature sweep's
+// relaxation and spectrum charts too while it has no usable shift source.
 const chartHasTraces = (key: keyof DynamfitData): boolean => {
   const chart = dynamfitData.value[key] as { data?: unknown[] } | undefined;
   return !!chart?.data?.length;
@@ -237,8 +238,10 @@ const dataLoaded = computed(() =>
 
 // Each tab's note is decided with that tab's own built flag, so the default
 // tab has its note before md-tabs reports an active tab.
-const tabNotes = computed<Partial<Record<ResultTab, string | null>>>(() => {
+const tabNotes = computed<Record<ResultTab, string | null>>(() => {
   const domain = dataLoaded.value ? (dynamfitDomain.value as ShiftDomain) : null;
+  const transformMethod = store.getters['explorer/getDynamfitTransformMethod'];
+  const shiftFile = store.getters['explorer/getDynamfitManualFile'];
   const built: Record<ResultTab, boolean> = {
     frequency: freqChartsBuilt.value,
     temperature: tempChartsBuilt.value,
@@ -248,13 +251,13 @@ const tabNotes = computed<Partial<Record<ResultTab, string | null>>>(() => {
     prony: prony.value.length > 0,
     upload: upload.value.length > 0
   };
-  const notes: Partial<Record<ResultTab, string | null>> = {};
+  const notes = {} as Record<ResultTab, string | null>;
   for (const tab of Object.keys(built) as ResultTab[]) {
     notes[tab] = blankTabNote({
       domain,
       tab,
-      transformMethod: store.getters['explorer/getDynamfitTransformMethod'],
-      shiftFile: store.getters['explorer/getDynamfitManualFile'],
+      transformMethod,
+      shiftFile,
       built: built[tab]
     });
   }

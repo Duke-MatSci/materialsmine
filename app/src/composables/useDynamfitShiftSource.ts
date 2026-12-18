@@ -95,6 +95,13 @@ export interface BlankTabInputs {
   built: boolean;
 }
 
+function transformTabPurpose (tab: ResultTab, domain: ShiftDomain): string {
+  if (tab === 'shift') return 'see the shift factors applied to this data';
+  return domain === 'temperature'
+    ? 'compute the frequency response from this temperature data'
+    : 'compute the temperature response from this frequency data';
+}
+
 // Say what a blank result tab still needs: data, ω-T ticked, a shift factor
 // source that can run, or an Update. Null when the tab has nothing missing.
 export function blankTabNote (inputs: BlankTabInputs): string | null {
@@ -104,13 +111,10 @@ export function blankTabNote (inputs: BlankTabInputs): string | null {
   }
   if (built || tab === domain || tab === 'upload') return null;
   const fitPurpose = FIT_TAB_PURPOSES[tab];
+  // A master curve always builds its fit tabs, so an empty one has nothing
+  // the user could supply.
   if (fitPurpose && domain === 'frequency') return null;
-  const purpose = fitPurpose ??
-    (tab === 'shift'
-      ? 'see the shift factors applied to this data'
-      : domain === 'temperature'
-        ? 'compute the frequency response from this temperature data'
-        : 'compute the temperature response from this frequency data');
+  const purpose = fitPurpose ?? transformTabPurpose(tab, domain);
   if (transformMethod === 'none') {
     return domain === 'temperature'
       ? `Check ω-T Transformation in the settings panel to ${purpose}.`
