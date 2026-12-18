@@ -312,3 +312,99 @@ describe('blankTabNote', () => {
     }
   });
 });
+
+describe('blankTabNote — every tab, every state', () => {
+  const allTabs = [
+    'frequency',
+    'temperature',
+    'relaxation',
+    'spectrum',
+    'shift',
+    'upload',
+    'prony',
+  ] as const;
+  const fitTabs = ['relaxation', 'spectrum', 'prony'] as const;
+  const domains = ['temperature', 'frequency'] as const;
+  const methods = ['none', 'BT', 'manual'] as const;
+  const files = ['', 'sweep_shiftfactors.tsv'];
+
+  it('asks for a data source on every tab before any data is loaded', () => {
+    for (const tab of allTabs) {
+      for (const transformMethod of methods) {
+        for (const shiftFile of files) {
+          expect(
+            blankTabNote({
+              domain: null,
+              tab,
+              transformMethod,
+              shiftFile,
+              built: false,
+            })
+          ).toBe('Choose a data source in the settings panel to begin.');
+        }
+      }
+    }
+  });
+
+  it('tells a temperature sweep what its relaxation tabs need', () => {
+    const purposes = {
+      relaxation: 'compute the relaxation modulus from this temperature data',
+      spectrum: 'compute the discrete spectrum from this temperature data',
+      prony: 'compute the Prony coefficients from this temperature data',
+    };
+    const frequencyPurpose =
+      'compute the frequency response from this temperature data';
+    for (const tab of fitTabs) {
+      for (const transformMethod of methods) {
+        for (const shiftFile of files) {
+          const inputs = {
+            domain: 'temperature' as const,
+            transformMethod,
+            shiftFile,
+            built: false,
+          };
+          const frequencyNote = blankTabNote({ ...inputs, tab: 'frequency' });
+          expect(frequencyNote).toContain(frequencyPurpose);
+          expect(blankTabNote({ ...inputs, tab })).toBe(
+            (frequencyNote as string).replace(frequencyPurpose, purposes[tab])
+          );
+        }
+      }
+    }
+  });
+
+  it('gives no relaxation-tab note on a master curve or once built', () => {
+    for (const domain of domains) {
+      for (const tab of fitTabs) {
+        for (const transformMethod of methods) {
+          for (const shiftFile of files) {
+            const built = domain === 'temperature';
+            expect(
+              blankTabNote({ domain, tab, transformMethod, shiftFile, built })
+            ).toBeNull();
+          }
+        }
+      }
+    }
+  });
+
+  it('gives no note for Uploaded Data once data is loaded', () => {
+    for (const domain of domains) {
+      for (const transformMethod of methods) {
+        for (const shiftFile of files) {
+          for (const built of [false, true]) {
+            expect(
+              blankTabNote({
+                domain,
+                tab: 'upload',
+                transformMethod,
+                shiftFile,
+                built,
+              })
+            ).toBeNull();
+          }
+        }
+      }
+    }
+  });
+});
