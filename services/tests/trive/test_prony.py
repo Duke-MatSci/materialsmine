@@ -3857,6 +3857,41 @@ class TestPlateauDistinguishability(unittest.TestCase):
                     self.assertLess(upper, 2 * threshold)
                 self.assertIs(quality.plateau_indistinguishable, verdict)
 
+    def test_two_frequency_fit_without_a_chi2_still_gets_a_verdict(self):
+        """Four residuals that the fit's own parameters use up leave no
+        chi2_reduced; the coefficients come back all the same, and the
+        plateau is judged against ln 4 alone."""
+        omega = np.array([1.0, 10.0])
+        E_eq = 500.0
+        truth = np.array([E_eq, 3000.0, 500.0, 2000.0])
+        # Three terms over the window: the unsmoothed fit's own grid at N = 3.
+        tau = prony_relaxation_space(0.1, 1.0, 3)
+        E_stor, E_loss = (
+            prony_basis(omega, tau, solid=True) @ truth).reshape(2, -1)
+        size = np.abs(E_stor + 1.0j * E_loss)
+        for N, smoothness, relative_error, verdict in (
+                (3, 0.0, 0.01, False), (3, 0.0, 0.2, True),
+                (4, 0.1, 0.01, False)):
+            with self.subTest(smoothness=smoothness,
+                              relative_error=relative_error):
+                data = (omega, E_stor, E_loss, size, relative_error)
+                fit = self._fit(data, N, smoothness)
+                tau_i, E_i, quality = fit
+                self.assertGreater(E_i[0], 0)
+                self.assertIsNone(quality.chi2_reduced)
+                if smoothness == 0:
+                    np.testing.assert_allclose(E_i, truth, rtol=1e-9)
+                else:
+                    # The smoothing moves the terms, not what they add up to.
+                    np.testing.assert_allclose(E_i[0], E_eq, rtol=0.02)
+                    np.testing.assert_allclose(
+                        prony_basis(omega, tau_i, solid=True) @ E_i,
+                        np.concatenate((E_stor, E_loss)), rtol=2e-3)
+                z2, threshold, _, _ = self._reference(data, fit, smoothness)
+                self.assertAlmostEqual(threshold, np.log(4))
+                self.assertEqual(z2 < threshold, verdict)
+                self.assertIs(quality.plateau_indistinguishable, verdict)
+
     def test_a_settling_bound_skips_the_held_at_zero_solve(self):
         """An upper bound below T, or a floor at or above T, gives the
         verdict without any solver call past the main solve's."""
