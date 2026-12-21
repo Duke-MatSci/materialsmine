@@ -356,7 +356,7 @@ def _scaled_smoothness(smoothness: float, npen: int, dof: int,
     the penalty actually applies to the log curvature.
 
     Makes the knob mean the same thing on any upload. smoothness is the
-    manuscript's s, and scaled_smoothness the square root of its
+    knob's raw value, and scaled_smoothness the square root of the
     smoothness weight lam,
 
         scaled_smoothness**2 = lam
