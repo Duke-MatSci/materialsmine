@@ -16,6 +16,7 @@ here, so keeping it a leaf is what keeps those two acyclic.
 import functools
 
 import numpy as np
+from scipy.optimize import nnls
 
 
 # Second-difference stencil behind the smoothness penalty: the np.diff(..., n=2)
@@ -231,6 +232,12 @@ class _PronyLoss:
         """data - basis @ exp(logcoefs); cached with the rest. Do not write
         to it."""
         return self._at(logcoefs)[1]
+
+    def unpenalized_minimum(self) -> float:
+        """min ||data - basis c||**2 over c >= 0, by nnls: a lower bound
+        on this loss's minimum, since the penalty is never negative and the
+        log_cap only shrinks the set searched."""
+        return nnls(self._basis, self._data)[1] ** 2
 
     def fun(self, logcoefs: np.ndarray) -> float:
         """Loss, for scipy.optimize.minimize's fun=; +inf above log_cap."""

@@ -291,6 +291,9 @@ class _PlateauProjectedProblem:
     also carries the overflow guard, via log_cap), plus equilibrium() and
     coefficients() to rebuild the full vector. The solid=False fit needs none
     of this and uses a _PronyLoss directly.
+
+    clamped is the _PronyLoss on (z, Rr): the fit with E_eq held at 0, which
+    the plateau test minimizes for V0.
     """
 
     def __init__(self, data: np.ndarray, basis: np.ndarray,
@@ -303,9 +306,7 @@ class _PlateauProjectedProblem:
         # off r0, for E_eq > 0. The projector is applied once to each array
         # rather than materialized.
         rest = basis[:, 1:]
-        self._data = data
-        self._rest = rest
-        self._clamped = _PronyLoss(
+        self.clamped = _PronyLoss(
             data, rest, scaled_smoothness, False, log_cap)
         self._free = _PronyLoss(
             data - r0 * ((r0 @ data) / self._r0_sq),
@@ -319,7 +320,7 @@ class _PlateauProjectedProblem:
         Exactly 0.0 when the unconstrained optimum is negative — the clamp is
         the active set of a one-variable NNLS, not a rounding artifact.
         """
-        resid = self._clamped.residual(logcoefs)
+        resid = self.clamped.residual(logcoefs)
         return max(0.0, (self._r0 @ resid) / self._r0_sq)
 
     def held_at_zero_bounds(self, logcoefs: np.ndarray, V1: float) -> tuple:
@@ -327,19 +328,19 @@ class _PlateauProjectedProblem:
         the loss at logcoefs.
 
         The clamped loss at logcoefs exceeds V1 by exactly
-        E_eq**2 (r0 . r0), and dropping the penalty can only lower V0, to
-        the NNLS minimum of the clamped system. A floor nnls cannot compute
-        is NaN, which settles nothing.
+        E_eq**2 (r0 . r0), and V0 is at least the clamped loss's unpenalized
+        minimum. A floor that cannot be computed is NaN, which settles
+        nothing.
         """
         upper = self.equilibrium(logcoefs) ** 2 * self._r0_sq
         try:
-            floor = nnls(self._rest, self._data)[1] ** 2 - V1
+            floor = self.clamped.unpenalized_minimum() - V1
         except Exception:
             floor = np.nan
         return upper, floor
 
     def _loss(self, logcoefs: np.ndarray) -> _PronyLoss:
-        return self._free if self.equilibrium(logcoefs) > 0 else self._clamped
+        return self._free if self.equilibrium(logcoefs) > 0 else self.clamped
 
     def fun(self, logcoefs: np.ndarray) -> float:
         """Loss, for scipy.optimize.minimize's fun=."""
@@ -621,7 +622,7 @@ def smooth_prony_fit(
         # fit's own decaying terms on what the main solve left of its budget.
         if left <= 0:
             raise _NewtonBudgetExceeded
-        return _newton_minimize(problem._clamped, result.x, left).fun
+        return _newton_minimize(problem.clamped, result.x, left).fun
 
     with np.errstate(over='ignore', invalid='ignore'):
         V1 = problem.fun(result.x)
