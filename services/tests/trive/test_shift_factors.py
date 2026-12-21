@@ -86,7 +86,7 @@ class TestTtsTemperatureToFrequencyV2(unittest.TestCase):
         _, result = self._manual([20.0, 25.0, 30.0, 35.0])
         np.testing.assert_allclose(result['Frequency'].values, self.MASTER_FREQ)
 
-    def test_shiftData_override_uses_supplied_a_T(self):
+    def test_table_a_T_multiplies_each_rows_frequency(self):
         # When shiftData is provided, it multiplies Frequency directly. With a
         # Temperature column the factors are interpolated onto the data
         # temperatures — an identity here since the grids coincide.
@@ -108,11 +108,18 @@ class TestTtsTemperatureToFrequencyV2(unittest.TestCase):
         np.testing.assert_array_equal(result["E''"].values, np.full(3, 10.0))
 
     def test_does_not_mutate_input(self):
-        df = self._input_df([25.0, 30.0, 35.0])
-        original_columns = list(df.columns)
-        tts_temperature_to_frequency_V2(
-            df, 'manual', shiftData=self._table([25.0, 30.0, 35.0]))
-        self.assertListEqual(list(df.columns), original_columns)
+        """The caller's sweep and shift table are unchanged by a transform
+        that sorts the rows, shifts them and drops the one at 50 C."""
+        df = self._input_df([35.0, 50.0, 20.0, 30.0])
+        table = self._table([20.0, 30.0, 35.0])
+        df_before = df.copy()
+        table_before = {name: v.copy() for name, v in table.items()}
+        result = tts_temperature_to_frequency_V2(df, 'manual',
+                                                 shiftData=table)
+        self.assertEqual(len(result), 3)
+        pd.testing.assert_frame_equal(df, df_before)
+        for name, values in table_before.items():
+            np.testing.assert_array_equal(table[name], values)
 
     def test_rejects_unknown_shift_model(self):
         # Unknown shift_model is a server-bug class: the route's allow-list
@@ -128,18 +135,6 @@ class TestTtsTemperatureToFrequencyV2(unittest.TestCase):
         df = self._input_df([25.0, 30.0, 35.0])
         with self.assertRaises(AssertionError):
             tts_temperature_to_frequency_V2(df, 'WLF', Tg=self.T_REF)
-
-    def test_manual_with_shiftData_succeeds(self):
-        # 'manual' selects the shiftData path.
-        df = self._input_df([25.0, 30.0, 35.0])
-        shiftData = {'Temperature': [25.0, 30.0, 35.0], 'a_T': [0.5, 1.5, 2.0]}
-        result = tts_temperature_to_frequency_V2(
-            df, 'manual', shiftData=shiftData,
-        )
-        expected = df['Frequency'].values * np.array([0.5, 1.5, 2.0])
-        np.testing.assert_allclose(
-            np.sort(result['Frequency'].values), np.sort(expected),
-        )
 
     def test_shiftData_interpolates_mismatched_row_count(self):
         # Shift file (5 rows) and data file (3 rows) need not match: a_T is
@@ -175,13 +170,16 @@ class TestTtsTemperatureToFrequencyV2(unittest.TestCase):
         self.assertNotIn('hybrid', message)
 
     def test_no_usable_shift_factor_error_names_no_model(self):
-        """When no row has a finite, positive a_T the ValueError is about the
-        shift factors, not a model, a pole or a shift window."""
+        """When no row has a finite, positive a_T the ValueError says no row
+        has a usable shift factor, and names no model, pole or shift
+        window."""
         df = self._input_df([25.0, 30.0, 35.0])
         with self.assertRaises(ValueError) as ctx:
             tts_temperature_to_frequency_V2(
                 df, 'manual', shiftData={'a_T': [0.0, -1.0, np.nan]})
         message = str(ctx.exception)
+        self.assertIn('usable shift factor', message)
+        self.assertIn('a_T', message)
         for word in ('WLF', 'hybrid', 'C2', 'singularity',
                      'shift-factor window'):
             with self.subTest(word=word):
@@ -293,6 +291,23 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
         self.assertAlmostEqual(log10_a_T[37], 2.844897 + 4.061774, delta=2e-6)
         self.assertAlmostEqual(log10_a_T[74], 0.0, delta=1e-12)
 
+    def test_bt_drops_a_cold_end_without_loss_and_keeps_rows_whole(self):
+        """Rows 0-9 (0-18 C), whose tan delta is under the floor, are
+        dropped; rows 10-50 keep their own moduli, hottest row at the lowest
+        frequency and the row at Tg unshifted."""
+        T = np.arange(0.0, 101.0, 2.0)
+        df = _bt_peaked_df(tan_delta=np.where(
+            T < 20.0, 0.002, 0.2 + 0.5 * np.exp(-((T - 50.0) / 12.0) ** 2)))
+        result = tts_temperature_to_frequency_V2(df, 'BT', Tg=40.0)
+        self.assertListEqual(list(result['row']), list(range(50, 9, -1)))
+        for column in ("E'", "E''"):
+            with self.subTest(column=column):
+                np.testing.assert_array_equal(
+                    result[column].to_numpy(),
+                    df[column].to_numpy()[50:9:-1])
+        self.assertAlmostEqual(self._log10_by_row(result)[20], 0.0,
+                               delta=1e-12)
+
     def test_bt_scales_a_constant_measurement_frequency(self):
         """A Frequency column constant to round-off is the source omega:
         output Frequency is that omega times the a_T a frame without one
@@ -310,11 +325,11 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
                                    omega * unit.to_numpy(), rtol=1e-6)
 
     def test_bt_rejects_a_varying_measurement_frequency(self):
-        """A Frequency column whose values differ between rows is a
-        ValueError: BT needs one measurement frequency."""
+        """A Frequency column whose values differ by 2% between rows is a
+        ValueError saying it varies: BT needs one measurement frequency."""
         df = _bt_peaked_df()
-        df['Frequency'] = np.where(np.arange(len(df)) % 2, 10.0, 1.0)
-        with self.assertRaises(ValueError):
+        df['Frequency'] = np.where(np.arange(len(df)) % 2, 1.02, 1.0)
+        with self.assertRaisesRegex(ValueError, 'Frequency column varies'):
             tts_temperature_to_frequency_V2(df, 'BT', Tg=40.0)
 
     def test_bt_needs_a_reference_temperature(self):
@@ -474,6 +489,19 @@ class TestTtsTemperatureToFrequencyV2ShiftTable(unittest.TestCase):
         df = _table_sweep([5.0, 19.5, 30.0, 40.5, 55.0])
         self._assert_log10_a_T(self._log10_a_T(df, table), {
             19.5: 1.05, 30.0: 0.0, 40.5: -1.05})
+
+    def test_table_without_temperatures_applies_from_the_coldest_row_up(
+            self):
+        """a_T without a Temperature column goes row by row to the sweep in
+        ascending temperature, whatever the sweep's own row order."""
+        df = _table_sweep([30.0, 10.0, 40.0, 20.0]).assign(
+            Frequency=[1.0, 3.0, 5.0, 7.0])
+        result = tts_temperature_to_frequency_V2(
+            df, 'manual', shiftData={'a_T': [8.0, 4.0, 2.0, 1.0]})
+        # 30 C: 1 * 2; 40 C: 5 * 1; 10 C: 3 * 8; 20 C: 7 * 4.
+        self.assertListEqual(list(result['row']), [0, 2, 1, 3])
+        np.testing.assert_allclose(result['Frequency'].to_numpy(),
+                                   [2.0, 5.0, 24.0, 28.0])
 
     def test_table_with_fewer_than_two_usable_temperatures_raises(self):
         """One row, one temperature twice, or one usable row: a ValueError
@@ -692,10 +720,11 @@ class TestTtsFrequencyToTemperatureV2(unittest.TestCase):
         )
 
     def test_manual_flat_table_raises(self):
-        # A shift table with no a_T trend (equal ends) is not invertible.
+        # A shift table with no a_T trend (equal ends) is not invertible,
+        # and the error says that rather than blaming the master curve.
         df = self._master_df([0.1, 1.0, 10.0])
         flat = {'Temperature': [10.0, 20.0, 30.0], 'a_T': [5.0, 5.0, 5.0]}
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'a_T does not vary'):
             tts_frequency_to_temperature_V2(df, 'manual', shiftData=flat)
 
     # --- output contract ---
@@ -722,12 +751,10 @@ class TestTtsFrequencyToTemperatureV2(unittest.TestCase):
         self.assertListEqual(list(result.index), list(range(len(result))))
 
     def test_does_not_mutate_input(self):
-        df = self._master_df([0.1, 1.0, 10.0])
-        original_columns = list(df.columns)
-        original_freq = df['Frequency'].to_numpy().copy()
+        df = self._master_df([10.0, 0.1, 1.0])
+        before = df.copy()
         tts_frequency_to_temperature_V2(df, 'manual', shiftData=self._shift())
-        self.assertListEqual(list(df.columns), original_columns)
-        np.testing.assert_array_equal(df['Frequency'].values, original_freq)
+        pd.testing.assert_frame_equal(df, before)
 
 
 class TestTtsFrequencyToTemperatureV2ShiftTableRange(unittest.TestCase):
@@ -770,10 +797,17 @@ class TestTtsFrequencyToTemperatureV2ShiftTableRange(unittest.TestCase):
 
     def test_points_beyond_the_a_T_range_are_dropped_and_its_ends_kept(self):
         """Of 1e-3 ... 1e3 rad/s, the points at a_T 1e-2 and 1e2 (the
-        table's ends) and 1 are kept; 1e-3 and 1e3 leave the view."""
-        np.testing.assert_allclose(
-            self._temperatures([1e-3, 1e-2, 1.0, 1e2, 1e3], self.TABLE),
-            [10.0, 30.0, 50.0], rtol=0, atol=1e-9)
+        table's ends) and 1 are kept, each with its own E' and E''; 1e-3
+        and 1e3 leave the view."""
+        master = pd.DataFrame({'Frequency': [1e-2, 1e3, 1.0, 1e-3, 1e2],
+                               "E'": [300.0, 100.0, 500.0, 200.0, 400.0],
+                               "E''": [20.0, 50.0, 10.0, 40.0, 30.0]})
+        result = tts_frequency_to_temperature_V2(master, 'manual',
+                                                 shiftData=self.TABLE)
+        np.testing.assert_allclose(result['Temperature'].to_numpy(),
+                                   [10.0, 30.0, 50.0], rtol=0, atol=1e-9)
+        self.assertListEqual(list(result["E'"]), [400.0, 500.0, 300.0])
+        self.assertListEqual(list(result["E''"]), [30.0, 10.0, 20.0])
 
     def test_range_is_the_extreme_a_T_of_the_usable_rows(self):
         """A noisy interior a_T of 10**2.5 widens the range past the end
