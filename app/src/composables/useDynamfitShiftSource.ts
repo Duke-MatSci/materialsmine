@@ -16,7 +16,8 @@ export interface ShiftSourceInputs {
 
 export interface ShiftTransformFields {
   transform_method: 'BT' | 'manual' | 'none';
-  Tg?: number;
+  // Text that is not a number goes as typed, for the server to refuse.
+  Tg?: number | string;
   Tg_estimate?: true;
   shift_file_name?: string;
   shift_reference_file?: string;
@@ -42,14 +43,14 @@ export function shiftSourceForDomain (
     : defaultShiftSource(domain);
 }
 
-function referenceNumber (
+function referenceField (
   reference: string | number | null | undefined
-): number | null {
+): number | string | null {
   if (reference === null || reference === undefined) return null;
   const text = String(reference).trim();
   if (text === '') return null;
   const value = Number(text);
-  return Number.isFinite(value) ? value : null;
+  return Number.isFinite(value) ? value : text;
 }
 
 export function buildShiftTransformFields (
@@ -65,7 +66,7 @@ export function buildShiftTransformFields (
   if (inputs.referenceEstimated) {
     fields.Tg_estimate = true;
   } else {
-    const tg = referenceNumber(inputs.reference);
+    const tg = referenceField(inputs.reference);
     if (tg !== null) fields.Tg = tg;
   }
   if (shiftFile) fields.shift_reference_file = shiftFile;
