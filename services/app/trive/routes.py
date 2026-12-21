@@ -33,11 +33,9 @@ def as_float_or_none(value, name):
     """
     Coerce an optional request field to float, keeping None as None.
 
-    The Tg input is a text field, so a hand-typed
-    Tg arrives in the JSON body as the string "20"; without coercion it flows
-    into numpy arithmetic and dies with "unsupported operand type(s) for -:
-    'str' and 'float'" as a 500. Raises ValueError (the routes' 400 path)
-    naming the field when the value is not a number.
+    The Tg input is a text field, and the client sends text that is not a
+    number, such as "12o", as typed; other callers may send a number as the
+    string "20". Raises ValueError (the routes' 400 path) as as_float does.
     """
     if value is None:
         return None
@@ -51,8 +49,9 @@ def as_float(value, name):
     The fit controls are number inputs, and an emptied number input travels
     as the string '' (v-model.number cannot coerce ''), so without this the
     range guards below compare a str to an int and die as a 500. Raises
-    ValueError (the routes' 400 path) naming the field when the value is not
-    a number.
+    ValueError (the routes' 400 path) when the value is not a number. The
+    message is shown to the user and opens with name, so name is either the
+    request field or the words the interface uses for it.
     """
     try:
         return float(value)
@@ -74,6 +73,9 @@ def extract_data_from_file(request_id):
     is then structured into a dictionary and returned as a JSON response along with other metadata such as 
     start time, end time, latency, and request ID. If any exceptions occur during the execution of the function,
     appropriate error messages are returned as JSON responses. 
+
+    A shift-factor file that the request uses and that does not exist is a 404
+    too.
     """
     try:
         start_time = datetime.datetime.now()
