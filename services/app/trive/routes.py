@@ -125,6 +125,8 @@ def extract_data_from_file(request_id):
         if not check_file_exists(file_name):
             return jsonify({'message': f"File '{file_name}' not found"}), 404
 
+        # type(), not isinstance(): a JSON true arrives as a bool, which is an
+        # int equal to 1.
         if number_of_prony is not None and (
                 number_of_prony not in range(1, 101)
                 or type(number_of_prony) is not int):
