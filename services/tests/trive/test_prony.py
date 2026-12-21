@@ -3606,7 +3606,8 @@ def _plateau_reference(omega, E_stor, E_loss, std, std_scale, tau_i, E_i,
     """The plateau BIC test rebuilt on the full weighted problem, in units
     of z**2 = V0 - V1: (z2, T, upper, floor). V0 is minimized with E_eq held
     at 0 under the fit's own penalty weight, T = ln n * max(1, chi2), upper
-    = E_eq**2 (r0 . r0) and floor = nnls(decaying, data)**2 - V1."""
+    = E_eq**2 (r0 . r0) and floor = nnls(decaying, data)**2 - V1, which the
+    fit's certified floor matches to rounding when nnls converges."""
     N = len(tau_i)
     weights = np.concatenate((std, std)) * std_scale
     basis = prony_basis(omega, tau_i, solid=True) / weights[:, None]

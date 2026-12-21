@@ -329,7 +329,8 @@ class _PlateauProjectedProblem:
 
         The clamped loss at logcoefs exceeds V1 by exactly
         E_eq**2 (r0 . r0), and V0 is at least the clamped loss's certified
-        unpenalized floor, which holds even if its nnls stops short. A floor that cannot be computed is NaN, which settles
+        unpenalized floor, which holds even if its nnls stops short. A floor
+        that cannot be computed is NaN, which settles
         nothing.
         """
         upper = self.equilibrium(logcoefs) ** 2 * self._r0_sq
