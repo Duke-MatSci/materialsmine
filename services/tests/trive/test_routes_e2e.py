@@ -1377,6 +1377,48 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
                                 shift_reference_file=missing)),
             self._ok(self._post(self.PEAKLESS, **table)))
 
+    def test_missing_shift_file_is_a_404_naming_only_the_file_sent(self):
+        """A shift_file_name that does not exist is a 404 whose whole body is
+        the message that this file was not found, in every transform method
+        and domain that reads the file."""
+        missing = 'no-such-table.tsv'
+        for name, domain, method in (
+                (self.EDGE, 'temperature', 'BT'),
+                (self.EDGE, 'temperature', 'manual'),
+                (self.EDGE, 'temperature', 'none'),
+                (self.MASTER, 'frequency', 'manual'),
+                (self.MASTER, 'frequency', 'none')):
+            with self.subTest(domain=domain, transform_method=method):
+                resp = self._post(name, domain=domain,
+                                  transform_method=method,
+                                  shift_file_name=missing)
+                self.assertEqual(
+                    (resp.status_code, json.loads(resp.data)),
+                    (404, {'message': f"File '{missing}' not found"}))
+
+    def test_non_numeric_tg_is_refused_as_the_reference_temperature(self):
+        """A Tg that is not a number is a 400 calling it the reference
+        temperature and quoting what was sent. A blank one is refused the
+        same way where it does not stand for the tan delta peak."""
+        for method, sent in (('BT', '12o'), ('manual', '12o'),
+                             ('none', '12o'), ('manual', ''), ('none', '')):
+            with self.subTest(transform_method=method, Tg=sent):
+                message = self._refused(self._post(
+                    self.EDGE, transform_method=method, Tg=sent))
+                self.assertEqual(
+                    message, 'The reference temperature must be a number; '
+                             f"got '{sent}'")
+
+    def test_tg_sent_as_text_is_read_as_its_number(self):
+        """Tg '40' answers exactly as Tg 40 does."""
+        for method in ('BT', 'manual', 'none'):
+            with self.subTest(transform_method=method):
+                typed = self._ok(self._post(
+                    self.EDGE, transform_method=method, Tg='40'))
+                self.assertEqual(typed['Tg'], 40.0)
+                self.assertEqual(typed, self._ok(self._post(
+                    self.EDGE, transform_method=method, Tg=40.0)))
+
     def test_shift_file_drives_bt_without_estimating_a_reference(self):
         """With shift_file_name the table drives the transform: a peakless
         sweep with no Tg is a 200 echoing Tg null, and the table's records
