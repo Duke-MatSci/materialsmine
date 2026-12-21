@@ -3017,9 +3017,11 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
     figure carries it, and it sits directly above the fit-quality readout."""
 
     MARK = 'not distinguishable from zero'
-    # A shift model on a frequency upload builds fig4, fig41 and the shift
-    # figure too, so the figures without the notice can be checked.
-    SHIFT = dict(shift_model='WLF', Tg=30.0, C1=17.44, C2=51.6)
+    # A shift-factor table on a frequency upload builds fig4, fig41 and the
+    # shift figure too, so the figures without the notice can be checked.
+    SHIFT = dict(shift_model='manual', shiftData=_shift_table())
+    # DGEBA-IPDA under Booij-Thoone at its tan delta peak drops 4 of 95 rows.
+    DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
     _cache = {}
 
     @classmethod
@@ -3057,20 +3059,20 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
         return cls._cache[key]
 
     @classmethod
-    def _wlf_drop(cls):
-        """A WLF ramp whose rows below the pole are dropped before the fit;
-        its small plateau is unresolved under 100% errors."""
-        if 'wlf' not in cls._cache:
-            T = np.sort(np.append(np.arange(0.0, 81.0, 2.0), [8.4, 8.401]))
-            decaying = 10.0 ** (3.0 - T / 40.0)
-            upload = {'Temperature': T, 'E Storage': decaying + 5.0,
-                      'E Loss': 0.3 * decaying}
-            cls._cache['wlf'] = (len(T), cls._run(
+    def _bt_drop(cls):
+        """The DGEBA-IPDA sweep under Booij-Thoone at its tan delta peak,
+        whose hottest rows are dropped before the fit; its plateau is
+        unresolved under 100% errors."""
+        if 'bt' not in cls._cache:
+            with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+                upload = upload_init(cls.DGEBA, 'temperature')
+            Tg = estimate_tg(upload['Temperature'], upload['E Storage'],
+                             upload['E Loss'])[0]
+            cls._cache['bt'] = (len(upload['Temperature']), cls._run(
                 upload, number_of_prony=8, smoothness=0.1,
                 fit_settings=True, domain='temperature',
-                relative_error=1.0, shift_model='WLF',
-                Tg=60.0, C1=17.44, C2=51.6))
-        return cls._cache['wlf']
+                relative_error=1.0, shift_model='BT', Tg=Tg))
+        return cls._cache['bt']
 
     @staticmethod
     def _expected(plateau_z, rows):
@@ -3159,10 +3161,10 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
                  if 'lower is better' in t], [])
         self._assert_noticed(bare)
 
-    def test_threshold_counts_the_rows_left_after_the_wlf_drop(self):
+    def test_threshold_counts_the_rows_left_after_the_bt_drop(self):
         """sqrt(ln n) uses n = twice the rows the fit was given, not the
         rows uploaded."""
-        uploaded, run = self._wlf_drop()
+        uploaded, run = self._bt_drop()
         fitted = len(run[1]['omega'])
         self.assertLess(fitted, uploaded)
         self.assertNotEqual(f"{np.sqrt(np.log(2 * fitted)):.3g}",
@@ -3171,8 +3173,9 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
 
     def test_notice_sits_directly_above_the_readout(self):
         """Bottom up: readout, plateau notice, then the grid suggestion and
-        the WLF-drop notice in their usual order, each on its own row."""
-        _, run = self._wlf_drop()
+        the Booij-Thoone drop notice in their usual order, each on its own
+        row."""
+        _, run = self._bt_drop()
         result, fit_kwargs, (_, _, quality) = run
         plateau = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
         for index in (0, 1):

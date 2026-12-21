@@ -683,7 +683,8 @@ class TestExtractRoutePlateauTest(unittest.TestCase):
         self._assert_reports_the_fit({
             'file_name': 'VeroCyan (5) Temperature Ramp clean.txt',
             'domain': 'temperature', 'smoothness': 0.0,
-            'transform_method': 'WLF', 'Tg': 78.22, 'C1': 17.44, 'C2': 51.6,
+            # Booij-Thoone referred to the ramp's tan delta peak.
+            'transform_method': 'BT',
         })
 
     def test_temperature_preview_reports_null(self):
