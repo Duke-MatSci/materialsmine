@@ -74,6 +74,59 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     });
   });
 
+  // Sent as typed, so the server can refuse it instead of seeing a blank box.
+  const notNumbers = [
+    '12o',
+    '120 °C',
+    '12,5',
+    '\u221215', // a typographic minus
+    'nan',
+    'Infinity',
+  ];
+
+  it('sends a typed reference that is not a number in Tg as the text typed', () => {
+    for (const reference of notNumbers) {
+      expect(buildShiftTransformFields({ ...bt, reference })).toEqual({
+        transform_method: 'BT',
+        Tg: reference,
+      });
+    }
+  });
+
+  it('sends text that is not a number without its surrounding spaces', () => {
+    expect(
+      buildShiftTransformFields({ ...bt, reference: '  120 °C ' })
+    ).toEqual({ transform_method: 'BT', Tg: '120 °C' });
+  });
+
+  it('sends text that is not a number along with an uploaded shift file', () => {
+    const shiftFile = 'sweep_shiftfactors.tsv';
+    expect(
+      buildShiftTransformFields({ ...bt, shiftFile, reference: '12o' })
+    ).toEqual({
+      transform_method: 'BT',
+      Tg: '12o',
+      shift_reference_file: shiftFile,
+    });
+  });
+
+  it('sends no text typed for a reference the fit does not use', () => {
+    const shiftFile = 'sweep_shiftfactors.tsv';
+    for (const reference of notNumbers) {
+      expect(
+        buildShiftTransformFields({ ...bt, reference, referenceEstimated: true })
+      ).toEqual({ transform_method: 'BT', Tg_estimate: true });
+      expect(
+        buildShiftTransformFields({
+          ...bt,
+          source: 'manual',
+          reference,
+          shiftFile,
+        })
+      ).toEqual({ transform_method: 'manual', shift_file_name: shiftFile });
+    }
+  });
+
   it('sends neither Tg nor Tg_estimate for a blank field with the box unticked', () => {
     // The server then refers the shift factors to the tan δ peak.
     for (const reference of ['', '   ', null, undefined]) {
