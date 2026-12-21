@@ -1276,18 +1276,24 @@ class TestPronyFitQuality(unittest.TestCase):
         )
 
     def test_covariance_and_effective_terms_fields_default_to_none(self):
-        """_FitQuality carries covariance and effective_terms after the three
-        scores, both defaulting to None so three- and four-positional
-        construction keeps working."""
+        """_FitQuality carries covariance, effective_terms, plateau_z and
+        plateau_indistinguishable after the three scores, all defaulting to
+        None so three-, four- and five-positional construction keeps
+        working."""
         self.assertEqual(
             _FitQuality._fields,
             ('chi2_reduced', 'neg_log_posterior', 'curvature', 'covariance',
-             'effective_terms'),
+             'effective_terms', 'plateau_z', 'plateau_indistinguishable'),
         )
         self.assertIsNone(_FitQuality(1.0, None, None).covariance)
         self.assertIsNone(_FitQuality(1.0, None, None).effective_terms)
         self.assertIsNone(
             _FitQuality(1.0, None, None, np.eye(2)).effective_terms)
+        for args in ((1.0, None, None), (1.0, None, None, np.eye(2)),
+                     (1.0, None, None, np.eye(2), 1.5)):
+            quality = _FitQuality(*args)
+            self.assertIsNone(quality.plateau_z)
+            self.assertIsNone(quality.plateau_indistinguishable)
 
     def test_covariance_is_two_inverse_hessians(self):
         """Sigma = 2 inv(Hess V) at the optimum, for the V the solver
@@ -3594,6 +3600,348 @@ class TestNewtonRestart(unittest.TestCase):
             with self.assertRaises(prony_fit.SmoothPronyFitTimeout):
                 self._fit()
         self.assertLess(time.monotonic() - start, 0.9)
+
+
+def _plateau_z_reference(omega, E_stor, E_loss, std, std_scale, tau_i, E_i,
+                         smoothness):
+    """(z, n) of the plateau BIC test, rebuilt on the full weighted problem:
+    z = sqrt(max(0, V0 - V1)), V0 minimized with E_eq held at 0 under the
+    fit's own penalty weight, n the residual count."""
+    N = len(tau_i)
+    weights = np.concatenate((std, std)) * std_scale
+    basis = prony_basis(omega, tau_i, solid=True) / weights[:, None]
+    data = np.concatenate((E_stor, E_loss)) / weights
+    n = len(data)
+    resid = data - basis @ E_i
+    decaying = np.ascontiguousarray(basis[:, 1:])
+    if smoothness == 0:
+        V1 = resid @ resid
+        V0 = nnls(decaying, data)[1] ** 2
+    else:
+        scaled = _scaled_smoothness(
+            smoothness, N, n - (N + 1), np.log(tau_i[-1] / tau_i[0]))
+        curve = scaled * np.diff(np.log(E_i[1:]), 2)
+        V1 = resid @ resid + curve @ curve
+        loss = _PronyLoss(data, decaying, scaled, False)
+        V0 = minimize(loss.fun, np.log(E_i[1:]), jac=loss.jac,
+                      hess=loss.hess, method='trust-exact',
+                      options={'gtol': 1e-10}).fun
+    return np.sqrt(max(0.0, V0 - V1)), n
+
+
+class TestPlateauDistinguishability(unittest.TestCase):
+    """A solid fit's quality carries a BIC test of E_eq > 0 against E_eq = 0:
+    plateau_z = z / sqrt(max(1, chi2_reduced)) and plateau_indistinguishable
+    = plateau_z**2 < ln n, on both solver paths, leaving the fit alone."""
+
+    OLD_FIELDS = ('chi2_reduced', 'neg_log_posterior', 'curvature',
+                  'covariance', 'effective_terms')
+
+    # (fixture, N, smoothness, verdict): unpinned plateaus whose verdict is
+    # clear-cut. The unresolved curve's chi2_reduced is ~0.01 and agilus's
+    # ~27, so between them they exercise both sides of max(1, chi2_reduced).
+    UNPINNED_CASES = (
+        ('unresolved', 10, 0.0, True),
+        ('unresolved', 10, 1.0, True),
+        ('agilus', 20, 0.0, False),
+        ('agilus', 20, 0.3, False),
+    )
+
+    @staticmethod
+    def _data(fixture):
+        """(omega, E_stor, E_loss, std, std_scale) of a named fixture."""
+        if fixture == 'unresolved':
+            return _unresolved_equilibrium_curve() + (1.0,)
+        if fixture == 'viscous':
+            df = compute_complex(TAU, VISCOUS_E, num_pts=40)
+            E_stor = df['E Storage'].values
+            return (df['Frequency'].values, E_stor, df['E Loss'].values,
+                    np.ones_like(E_stor), 1.0)
+        omega, E_stor, E_loss, sigma = _bundled_master_curve(
+            'agilus30-20C_mastercurve.tsv')
+        return omega, E_stor, E_loss, sigma, 0.01
+
+    @staticmethod
+    def _fit(data, N, smoothness, solid=True, quality=True):
+        omega, E_stor, E_loss, std, std_scale = data
+        return smooth_prony_fit(
+            omega, E_stor, E_loss, std, std, N=N, smoothness=smoothness,
+            solid=solid, return_fit_quality=quality, std_scale=std_scale)
+
+    @staticmethod
+    def _main_solve_calls(data, N, smoothness):
+        """minimize and nnls calls a fit without fit quality makes."""
+        counts = {'minimize': 0, 'nnls': 0}
+
+        def counting(name, real):
+            def wrapper(*args, **kwargs):
+                counts[name] += 1
+                return real(*args, **kwargs)
+            return wrapper
+
+        with mock.patch.object(prony_fit, 'minimize',
+                               counting('minimize', minimize)), \
+                mock.patch.object(prony_fit, 'nnls', counting('nnls', nnls)):
+            TestPlateauDistinguishability._fit(
+                data, N, smoothness, quality=False)
+        return counts
+
+    def _later_solves(self, data, N, smoothness, later):
+        """Patch fit's solver (nnls unsmoothed, minimize smoothed) so every
+        call past the main solve's goes to later(real, *args, **kwargs)."""
+        name = 'nnls' if smoothness == 0 else 'minimize'
+        real = nnls if smoothness == 0 else minimize
+        main = self._main_solve_calls(data, N, smoothness)[name]
+        self.assertGreater(main, 0)
+        calls = [0]
+
+        def patched(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] <= main:
+                return real(*args, **kwargs)
+            return later(real, *args, **kwargs)
+
+        return mock.patch.object(prony_fit, name, patched)
+
+    def _assert_same_fit(self, got, want):
+        np.testing.assert_array_equal(got[0], want[0])
+        np.testing.assert_array_equal(got[1], want[1])
+        for field in self.OLD_FIELDS:
+            value, expected = getattr(got[2], field), getattr(want[2], field)
+            if expected is None:
+                self.assertIsNone(value, msg=field)
+            else:
+                np.testing.assert_array_equal(value, expected, err_msg=field)
+
+    def _assert_none(self, quality):
+        self.assertIsNone(quality.plateau_z)
+        self.assertIsNone(quality.plateau_indistinguishable)
+
+    def test_reports_the_bic_z_and_verdict_on_both_solver_paths(self):
+        for fixture, N, smoothness, verdict in self.UNPINNED_CASES:
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                data = self._data(fixture)
+                tau_i, E_i, quality = self._fit(data, N, smoothness)
+                self.assertGreater(E_i[0], 0)
+                omega, E_stor, E_loss, std, std_scale = data
+                z, n = _plateau_z_reference(
+                    omega, E_stor, E_loss, std, std_scale, tau_i, E_i,
+                    smoothness)
+                chi2 = quality.chi2_reduced
+                expected = z / np.sqrt(max(1.0, 1.0 if chi2 is None else chi2))
+                self.assertEqual(expected ** 2 < np.log(n), verdict)
+                self.assertIsInstance(quality.plateau_z, float)
+                self.assertAlmostEqual(quality.plateau_z, expected,
+                                       delta=1e-5 * expected)
+                self.assertIs(quality.plateau_indistinguishable, verdict)
+
+    def test_pinned_plateau_is_zero_and_indistinguishable(self):
+        for fixture, N, smoothness in (('viscous', 5, 0.0),
+                                       ('unresolved', 10, 4.3)):
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                _, E_i, quality = self._fit(self._data(fixture), N, smoothness)
+                self.assertEqual(E_i[0], 0.0)
+                self.assertEqual(quality.plateau_z, 0.0)
+                self.assertIs(quality.plateau_indistinguishable, True)
+
+    def test_viscous_fit_reports_none(self):
+        for smoothness in (0.0, 0.1):
+            with self.subTest(smoothness=smoothness):
+                _, _, quality = self._fit(
+                    self._data('unresolved'), 10, smoothness, solid=False)
+                self.assertIsNotNone(quality.chi2_reduced)
+                self._assert_none(quality)
+
+    def test_plateau_test_leaves_the_fit_unchanged(self):
+        """tau_i and E_i are bitwise those of the same fit without fit
+        quality, asked for before and after."""
+        for fixture, N, smoothness, _ in self.UNPINNED_CASES:
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                data = self._data(fixture)
+                before = self._fit(data, N, smoothness, quality=False)
+                tau_i, E_i, quality = self._fit(data, N, smoothness)
+                after = self._fit(data, N, smoothness, quality=False)
+                self.assertIsNotNone(quality.plateau_z)
+                for other in (before, after):
+                    np.testing.assert_array_equal(tau_i, other[0])
+                    np.testing.assert_array_equal(E_i, other[1])
+
+    def test_failed_held_at_zero_solve_reports_none_and_keeps_the_fit(self):
+        """Any Exception from the E_eq = 0 solve (scipy's ValueError when
+        smoothed, nnls's RuntimeError when not) leaves both values None."""
+        boom = ((0.0, RuntimeError('too many iterations')),
+                (1.0, ValueError('array must not contain infs or NaNs')),
+                (0.0, LookupError('any other Exception')),
+                (1.0, LookupError('any other Exception')))
+        data = self._data('unresolved')
+        for smoothness, exc in boom:
+            with self.subTest(smoothness=smoothness, exc=type(exc).__name__):
+                want = self._fit(data, 10, smoothness)
+
+                def fails(real, *args, **kwargs):
+                    raise exc
+
+                with self._later_solves(data, 10, smoothness, fails):
+                    got = self._fit(data, 10, smoothness)
+                self._assert_same_fit(got, want)
+                self._assert_none(got[2])
+
+    def test_held_at_zero_solve_past_its_budget_reports_none(self):
+        import time
+        data = self._data('unresolved')
+        want = self._fit(data, 10, 1.0)
+        outran = []
+
+        def hangs(real, *args, **kwargs):
+            _spin(3.0)
+            outran.append(True)
+            return real(*args, **kwargs)
+
+        start = time.monotonic()
+        with self._later_solves(data, 10, 1.0, hangs), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.2):
+            got = self._fit(data, 10, 1.0)
+        self.assertEqual(outran, [])
+        self.assertLess(time.monotonic() - start, 2.0)
+        self._assert_same_fit(got, want)
+        self._assert_none(got[2])
+
+    def _phased_minimize(self, data, main, later):
+        """Patch fit's minimize: the first call goes to main(real, ...),
+        the rest of the main solve's calls to minimize itself, and every
+        call past them to later(real, ...)."""
+        count = self._main_solve_calls(data, 10, 1.0)['minimize']
+        self.assertGreater(count, 0)
+        calls = [0]
+
+        def patched(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] == 1:
+                return main(minimize, *args, **kwargs)
+            if calls[0] <= count:
+                return minimize(*args, **kwargs)
+            return later(minimize, *args, **kwargs)
+
+        return mock.patch.object(prony_fit, 'minimize', patched)
+
+    def test_held_at_zero_solve_runs_on_what_the_main_solve_left(self):
+        """The main solve spends 0.4 s of a 0.8 s budget; the E_eq = 0
+        solve then needs 0.6 s, more than is left, and reports None."""
+        data = self._data('unresolved')
+        want = self._fit(data, 10, 1.0)
+        entered, outran = [], []
+
+        def main(real, *args, **kwargs):
+            _spin(0.4)
+            return real(*args, **kwargs)
+
+        def held(real, *args, **kwargs):
+            entered.append(True)
+            _spin(0.6)
+            outran.append(True)
+            return real(*args, **kwargs)
+
+        with self._phased_minimize(data, main, held), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.8):
+            got = self._fit(data, 10, 1.0)
+        self.assertEqual(entered, [True])
+        self.assertEqual(outran, [])
+        self._assert_same_fit(got, want)
+        self._assert_none(got[2])
+
+    def test_time_outside_the_main_solve_is_not_charged(self):
+        """0.4 s spent between the two solves leaves the E_eq = 0 solve
+        its 0.5 s: only the main solve's 0.3 s counts against the 0.8 s."""
+        data = self._data('unresolved')
+        want = self._fit(data, 10, 1.0)
+        real_quality = prony_fit._prony_fit_quality
+
+        def main(real, *args, **kwargs):
+            _spin(0.3)
+            return real(*args, **kwargs)
+
+        def held(real, *args, **kwargs):
+            _spin(0.3)
+            return real(*args, **kwargs)
+
+        def slow_quality(*args, **kwargs):
+            _spin(0.4)
+            return real_quality(*args, **kwargs)
+
+        with self._phased_minimize(data, main, held), \
+                mock.patch.object(prony_fit, '_prony_fit_quality',
+                                  slow_quality), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.8):
+            got = self._fit(data, 10, 1.0)
+        self._assert_same_fit(got, want)
+        self.assertIsNotNone(want[2].plateau_z)
+        self.assertEqual(got[2].plateau_z, want[2].plateau_z)
+        self.assertIs(got[2].plateau_indistinguishable,
+                      want[2].plateau_indistinguishable)
+
+    def test_nothing_left_skips_the_held_at_zero_solve(self):
+        """A main solve that returns after the whole budget has gone leaves
+        nothing: the E_eq = 0 solve never starts, and both values are None.
+        The main solve outlives its budget by absorbing the interruption."""
+        data = self._data('unresolved')
+        want = self._fit(data, 10, 1.0)
+        held_calls = []
+
+        def overruns(real, *args, **kwargs):
+            try:
+                _spin(3.0)
+            except (AssertionError, KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException:
+                pass
+            else:
+                self.fail('watchdog never fired')
+            _spin(0.2)
+            return real(*args, **kwargs)
+
+        def held(real, *args, **kwargs):
+            held_calls.append(True)
+            return real(*args, **kwargs)
+
+        with self._phased_minimize(data, overruns, held), \
+                mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET', 0.3):
+            got = self._fit(data, 10, 1.0)
+        self.assertEqual(held_calls, [])
+        self._assert_same_fit(got, want)
+        self._assert_none(got[2])
+
+    def test_non_finite_held_at_zero_objective_reports_none(self):
+        data = self._data('unresolved')
+
+        def nan_nnls(real, *args, **kwargs):
+            x, _ = real(*args, **kwargs)
+            return np.full_like(x, np.nan), np.nan
+
+        def nan_minimize(real, *args, **kwargs):
+            result = real(*args, **kwargs)
+            result.x = np.full_like(result.x, np.nan)
+            result.fun = np.nan
+            return result
+
+        for smoothness, later in ((0.0, nan_nnls), (1.0, nan_minimize)):
+            with self.subTest(smoothness=smoothness):
+                want = self._fit(data, 10, smoothness)
+                with self._later_solves(data, 10, smoothness, later):
+                    got = self._fit(data, 10, smoothness)
+                self._assert_same_fit(got, want)
+                self._assert_none(got[2])
+
+    def test_keyboard_interrupt_in_held_at_zero_solve_propagates(self):
+        data = self._data('unresolved')
+
+        def interrupted(real, *args, **kwargs):
+            raise KeyboardInterrupt
+
+        for smoothness in (0.0, 1.0):
+            with self.subTest(smoothness=smoothness):
+                with self._later_solves(data, 10, smoothness, interrupted):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self._fit(data, 10, smoothness)
 
 
 class TestArgmaxPeak(unittest.TestCase):

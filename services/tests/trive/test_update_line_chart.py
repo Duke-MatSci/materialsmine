@@ -2997,6 +2997,216 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
             self.assertEqual(len(self._decimation_notices(fig)), 1)
 
 
+def _unresolved_plateau_upload(n_rows):
+    """A 1e6 plateau three decades under a 1e9 peak, noise-free."""
+    tau = np.logspace(-4.0, 4.0, 9)
+    E_input = np.concatenate(
+        ([1e6], np.exp(-(np.log10(tau)) ** 2 / 4.0) * 1e9))
+    df = compute_complex(tau, E_input, num_pts=n_rows)
+    return {
+        'Frequency': df['Frequency'].to_numpy(),
+        'E Storage': df['E Storage'].to_numpy(),
+        'E Loss': df['E Loss'].to_numpy(),
+    }
+
+
+class TestUpdateLineChartPlateauNotice(unittest.TestCase):
+    """fig1 and fig11 carry a notice when the fit's equilibrium modulus is
+    above zero but not distinguishable from it, naming z_eff and the
+    threshold sqrt(ln n), n twice the rows the fit was given. No other
+    figure carries it, and it sits directly above the fit-quality readout."""
+
+    MARK = 'not distinguishable from zero'
+    # A shift model on a frequency upload builds fig4, fig41 and the shift
+    # figure too, so the figures without the notice can be checked.
+    SHIFT = dict(shift_model='WLF', Tg=30.0, C1=17.44, C2=51.6)
+    _cache = {}
+
+    @classmethod
+    def setUpClass(cls):
+        Config.FILES_DIRECTORY = TRIVE_FILES_DIR
+
+    @staticmethod
+    def _run(upload, doctor=None, **kwargs):
+        """(result, fit kwargs, fit output) for one update_line_chart call;
+        doctor, when given, rewrites the fit-quality result the chart sees."""
+        fits = []
+
+        def recording_fit(**fit_kwargs):
+            tau_i, E_i, quality = smooth_prony_fit(**fit_kwargs)
+            if doctor is not None:
+                quality = doctor(quality)
+            fits.append((fit_kwargs, (tau_i, E_i, quality)))
+            return tau_i, E_i, quality
+
+        with patch('app.trive.chart.smooth_prony_fit',
+                   side_effect=recording_fit):
+            result = update_line_chart(upload, **kwargs)
+        (fit_kwargs, out), = fits
+        return result, fit_kwargs, out
+
+    @classmethod
+    def _unresolved(cls, smoothness=0.3, doctor=None, key=None):
+        key = key or ('unresolved', smoothness)
+        if key not in cls._cache:
+            cls._cache[key] = cls._run(
+                _unresolved_plateau_upload(200), doctor=doctor,
+                number_of_prony=10, smoothness=smoothness,
+                fit_settings=False, domain='frequency',
+                relative_error=0.2, **cls.SHIFT)
+        return cls._cache[key]
+
+    @classmethod
+    def _wlf_drop(cls):
+        """A WLF ramp whose rows below the pole are dropped before the fit;
+        its small plateau is unresolved under 100% errors."""
+        if 'wlf' not in cls._cache:
+            T = np.sort(np.append(np.arange(0.0, 81.0, 2.0), [8.4, 8.401]))
+            decaying = 10.0 ** (3.0 - T / 40.0)
+            upload = {'Temperature': T, 'E Storage': decaying + 5.0,
+                      'E Loss': 0.3 * decaying}
+            cls._cache['wlf'] = (len(T), cls._run(
+                upload, number_of_prony=8, smoothness=0.1,
+                fit_settings=True, domain='temperature',
+                relative_error=1.0, shift_model='WLF',
+                Tg=60.0, C1=17.44, C2=51.6))
+        return cls._cache['wlf']
+
+    @staticmethod
+    def _expected(plateau_z, rows):
+        threshold = np.sqrt(np.log(2 * rows))
+        return ("equilibrium modulus not distinguishable from zero "
+                f"(BIC: z = {plateau_z:.3g} < √(ln n) = {threshold:.3g})")
+
+    @classmethod
+    def _plateau_notices(cls, fig):
+        return [a.text for a in fig.layout.annotations
+                if a.name == 'figure-notice' and cls.MARK in (a.text or '')]
+
+    @staticmethod
+    def _stacked(fig):
+        """Caption texts bottom row first, and how many rows they use."""
+        captions = sorted(
+            (a for a in fig.layout.annotations if a.name == 'figure-notice'),
+            key=lambda a: a.y)
+        return [a.text for a in captions], len({a.y for a in captions})
+
+    def _assert_noticed(self, run):
+        result, fit_kwargs, (_, E_i, quality) = run
+        self.assertGreater(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, True)
+        expected = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                self.assertEqual(self._plateau_notices(result[index]),
+                                 [expected])
+
+    def _assert_unnoticed(self, run):
+        result = run[0]
+        for index in (0, 1, 2, 3, 4, 5, 7):
+            with self.subTest(figure=index):
+                self.assertEqual(self._plateau_notices(result[index]), [])
+
+    def test_only_the_complex_figures_carry_the_notice(self):
+        """An unresolved plateau above zero is noticed on fig1 and fig11
+        with z_eff and sqrt(ln n), and on no other figure."""
+        result = self._unresolved()[0]
+        self._assert_noticed(self._unresolved())
+        for index in (2, 3, 4, 5, 7):
+            with self.subTest(figure=index):
+                self.assertEqual(self._plateau_notices(result[index]), [])
+
+    def test_pinned_plateau_has_no_notice(self):
+        """A plateau pinned at exactly 0 is not noticed, though its verdict
+        is True; the same curve fitted with a free plateau is."""
+        self._assert_noticed(self._unresolved(0.3))
+        pinned = self._unresolved(4.3)
+        _, _, (_, E_i, quality) = pinned
+        self.assertEqual(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, True)
+        self._assert_unnoticed(pinned)
+
+    def test_distinguishable_plateau_has_no_notice(self):
+        """A plateau the data resolve is not noticed."""
+        self._assert_noticed(self._unresolved())
+        resolved = self._run(
+            upload_init('agilus30 (8) master curve 20C.txt', 'frequency'),
+            number_of_prony=5, smoothness=0.3, fit_settings=False,
+            domain='frequency', relative_error=0.01, **self.SHIFT)
+        _, _, (_, E_i, quality) = resolved
+        self.assertGreater(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, False)
+        self._assert_unnoticed(resolved)
+
+    def test_missing_verdict_has_no_notice(self):
+        """With plateau_z and plateau_indistinguishable None there is no
+        notice, on the fit that is noticed when they are set."""
+        self._assert_noticed(self._unresolved())
+        missing = self._unresolved(doctor=lambda q: q._replace(
+            plateau_z=None, plateau_indistinguishable=None),
+            key='missing')
+        self.assertGreater(missing[2][1][0], 0.0)
+        self._assert_unnoticed(missing)
+
+    def test_notice_appears_without_the_readout(self):
+        """The notice does not depend on the readout being stamped."""
+        bare = self._unresolved(doctor=lambda q: q._replace(
+            chi2_reduced=None, curvature=None, neg_log_posterior=None),
+            key='bare')
+        for index in (0, 1):
+            self.assertEqual(
+                [t for t in notices(figure_json(bare[0][index]))
+                 if 'lower is better' in t], [])
+        self._assert_noticed(bare)
+
+    def test_threshold_counts_the_rows_left_after_the_wlf_drop(self):
+        """sqrt(ln n) uses n = twice the rows the fit was given, not the
+        rows uploaded."""
+        uploaded, run = self._wlf_drop()
+        fitted = len(run[1]['omega'])
+        self.assertLess(fitted, uploaded)
+        self.assertNotEqual(f"{np.sqrt(np.log(2 * fitted)):.3g}",
+                            f"{np.sqrt(np.log(2 * uploaded)):.3g}")
+        self._assert_noticed(run)
+
+    def test_notice_sits_directly_above_the_readout(self):
+        """Bottom up: readout, plateau notice, then the grid suggestion and
+        the WLF-drop notice in their usual order, each on its own row."""
+        _, run = self._wlf_drop()
+        result, fit_kwargs, (_, _, quality) = run
+        plateau = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                texts, rows = self._stacked(result[index])
+                readout = [t for t in texts if 'lower is better' in t]
+                suggestion = [t for t in texts if t.startswith(SUGGESTION)]
+                drop = [t for t in texts if 'rows dropped' in t]
+                self.assertEqual(
+                    (len(readout), len(suggestion), len(drop)), (1, 1, 1))
+                self.assertEqual(texts,
+                                 readout + [plateau] + suggestion + drop)
+                self.assertEqual(rows, len(texts))
+
+    def test_notice_sits_below_the_decimation_notice(self):
+        """On a decimated upload the decimation notice stacks above the
+        plateau notice, which stays directly above the readout."""
+        result, fit_kwargs, (_, E_i, quality) = self._run(
+            _unresolved_plateau_upload(5001), number_of_prony=10,
+            smoothness=0.3, fit_settings=False, domain='frequency',
+            relative_error=0.5)
+        self.assertGreater(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, True)
+        plateau = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                texts, rows = self._stacked(result[index])
+                readout = [t for t in texts if 'lower is better' in t]
+                decimation = [t for t in texts if 'decimated by' in t]
+                self.assertEqual((len(readout), len(decimation)), (1, 1))
+                self.assertEqual(texts, readout + [plateau] + decimation)
+                self.assertEqual(rows, len(texts))
+
+
 class TestAnnotateGridSuggestion(unittest.TestCase):
     """figures._annotate_grid_suggestion(figs, requested_n, resolution,
     max_prony): caption S = min(max_prony, ceil(1.5 * resolution)) only when

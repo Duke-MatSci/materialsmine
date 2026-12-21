@@ -257,6 +257,9 @@ def extract_data_from_file(request_id):
                 "max_prony": chart_data['max_prony'],
                 # The grid size the fit ran with; None on the preview.
                 "number_of_prony": result.number_of_prony,
+                # The fit's plateau BIC test; None on the preview.
+                "plateau_z": result.plateau_z,
+                "plateau_indistinguishable": result.plateau_indistinguishable,
                 # Emit upload-data as row-objects (one dict per row), matching
                 # mytable's shape and the frontend "Uploaded Data" tab, whose
                 # TableComponent derives columns from Object.keys(rows[0]).

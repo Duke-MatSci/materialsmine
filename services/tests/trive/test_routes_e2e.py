@@ -614,6 +614,92 @@ class TestExtractRouteGridSize(unittest.TestCase):
                 self.assertIsNone(response['number_of_prony'])
 
 
+class TestExtractRoutePlateauTest(unittest.TestCase):
+    """
+    E2E: the response carries the fit's plateau BIC test, plateau_z as a
+    JSON number and plateau_indistinguishable as a JSON boolean, in both
+    domains; the temperature preview, which runs no fit, carries both null.
+    """
+
+    _orig_files_dir = None
+    KEYS = ('plateau_z', 'plateau_indistinguishable')
+
+    @classmethod
+    def setUpClass(cls):
+        cls._orig_files_dir = Config.FILES_DIRECTORY
+        Config.FILES_DIRECTORY = TRIVE_FILES_DIR
+        Config.SECRET_KEY = 'test-secret'
+        cls.client = make_app().test_client()
+        cls.headers = {
+            'Authorization': f'Bearer {make_token()}',
+            'Content-Type': 'application/json',
+        }
+
+    @classmethod
+    def tearDownClass(cls):
+        Config.FILES_DIRECTORY = cls._orig_files_dir
+
+    def _post(self, body):
+        """(status, response dict or None, [fit quality] for each fit the
+        request ran)."""
+        qualities = []
+
+        def fit(**kwargs):
+            out = smooth_prony_fit(**kwargs)
+            qualities.append(out[2])
+            return out
+
+        with patch('app.trive.chart.smooth_prony_fit', side_effect=fit):
+            resp = self.client.post('/tri-ve/extract/',
+                                    data=json.dumps(body),
+                                    headers=self.headers)
+        response = None
+        if resp.status_code == 200:
+            response = json.loads(resp.data)['response']
+        return resp.status_code, response, qualities
+
+    def _assert_reports_the_fit(self, body):
+        status, response, qualities = self._post(body)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(qualities), 1)
+        quality, = qualities
+        self.assertIsNotNone(quality.plateau_z)
+        self.assertIsNotNone(quality.plateau_indistinguishable)
+        for key in self.KEYS:
+            self.assertIn(key, sorted(response))
+        self.assertIs(type(response['plateau_z']), float)
+        self.assertIs(type(response['plateau_indistinguishable']), bool)
+        self.assertEqual(response['plateau_z'], quality.plateau_z)
+        self.assertEqual(response['plateau_indistinguishable'],
+                         quality.plateau_indistinguishable)
+
+    def test_frequency_response_carries_the_plateau_test(self):
+        self._assert_reports_the_fit({
+            'file_name': 'agilus30 (8) master curve 20C.txt',
+            'domain': 'frequency', 'number_of_prony': 5,
+        })
+
+    def test_temperature_response_carries_the_plateau_test(self):
+        self._assert_reports_the_fit({
+            'file_name': 'VeroCyan (5) Temperature Ramp clean.txt',
+            'domain': 'temperature', 'smoothness': 0.0,
+            'transform_method': 'WLF', 'Tg': 78.22, 'C1': 17.44, 'C2': 51.6,
+        })
+
+    def test_temperature_preview_reports_null(self):
+        """No transform means no fit, so there is no test to report."""
+        status, response, qualities = self._post({
+            'file_name': 'VeroCyan (5) Temperature Ramp clean.txt',
+            'domain': 'temperature', 'number_of_prony': 5,
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(qualities, [])
+        for key in self.KEYS:
+            with self.subTest(key=key):
+                self.assertIn(key, sorted(response))
+                self.assertIsNone(response[key])
+
+
 class TestExtractRouteErrorColumns(unittest.TestCase):
     """
     Route-level coverage for the optional error columns.
