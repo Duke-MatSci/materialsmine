@@ -437,13 +437,23 @@ class TestExtractRoute(unittest.TestCase):
 
     def test_number_of_prony_out_of_range_returns_400(self):
         """A grid size that is not a whole number from 1 to 100 is a 400
-        giving that range."""
-        for N in (-1, 0, 5.0, 101, 999):
+        giving that range. A JSON true or false is not a number."""
+        for N in (-1, 0, 5.0, 101, 999, True, False):
             with self.subTest(number_of_prony=N):
                 resp = self._post(self._freq_body(number_of_prony=N))
                 self.assertEqual(resp.status_code, 400, resp.data[:400])
                 self.assertIn('between 1 and 100',
                               json.loads(resp.data)['message'])
+
+    def test_a_grid_of_one_term_is_fitted(self):
+        """1 is the smallest grid size accepted: the table has one term
+        above the plateau row, and the response reports that size."""
+        resp = self._post(self._freq_body(number_of_prony=1))
+        self.assertEqual(resp.status_code, 200, resp.data[:400])
+        response = json.loads(resp.data)['response']
+        self.assertEqual(response['number_of_prony'], 1)
+        self.assertEqual([row['tau_i'] == 'inf' for row in response['mytable']],
+                         [False, True])
 
     # ------------------------------------------------------------------
     # Frequency→temperature shift-file conversion (viz-only path)
