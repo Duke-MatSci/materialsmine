@@ -19,6 +19,7 @@ import os
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 import sys
 import json
+import re
 import shutil
 import tempfile
 import numpy as np
@@ -39,8 +40,20 @@ from app.utils.util import upload_init
 from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
 from ._route_helpers import make_app, make_token
 from ._figure_lines import (
-    facet_axes, names_number, trace_x, vertical_lines,
+    facet_axes, names_number, trace_x, trace_y, vertical_lines,
 )
+
+
+def assert_rows_are_the_files(case, rows, path, columns, delimiter=None):
+    """rows is every line of the headerless data file at path, each a dict
+    of columns in that order, ascending in the first column."""
+    lines = np.loadtxt(path, delimiter=delimiter).tolist()
+    case.assertEqual({tuple(row) for row in rows}, {tuple(columns)})
+    first = [row[columns[0]] for row in rows]
+    case.assertEqual(first, sorted(first))
+    # Whole rows sorted: a repeated first column leaves its order open.
+    case.assertEqual(sorted([row[c] for c in columns] for row in rows),
+                     sorted(lines))
 
 
 class TestExtractRoute(unittest.TestCase):
@@ -85,6 +98,22 @@ class TestExtractRoute(unittest.TestCase):
         body = {'file_name': self._FREQ_FILE, 'domain': 'frequency', 'number_of_prony': 5}
         body.update(overrides)
         return body
+
+    def test_request_without_a_valid_token_is_refused_with_401(self):
+        """An extract that would succeed is a 401 saying what is wrong with
+        its authorization when it carries no token, or one signed with
+        another secret."""
+        forged = make_token(secret='another-secret')
+        for case, auth, want in (
+                ('no token', {}, 'Authorization header is missing'),
+                ('another secret', {'Authorization': f'Bearer {forged}'},
+                 'Invalid token')):
+            with self.subTest(case=case):
+                resp = self.client.post(
+                    '/tri-ve/extract/', data=json.dumps(self._freq_body()),
+                    headers={'Content-Type': 'application/json', **auth})
+                self.assertEqual(resp.status_code, 401, resp.data[:400])
+                self.assertIn(want, json.loads(resp.data)['message'])
 
     # ------------------------------------------------------------------
     # Happy path — full response envelope, fully JSON-serialized
@@ -235,46 +264,88 @@ class TestExtractRoute(unittest.TestCase):
         upload-data must be an array of row-objects (one dict per data row),
         matching mytable's shape, the contract doc, and the frontend
         TableComponent (which derives columns from Object.keys(rows[0])) — not a
-        dict of columns. The columns name the modulus G, in the file's order.
+        dict of columns. The columns name the modulus G, in the file's order,
+        and the rows are all of the file's, each value under its own column.
         """
         resp = self._post(self._freq_body())
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         upload = json.loads(resp.data)['response']['upload-data']
         self.assertIsInstance(upload, list)
-        self.assertTrue(upload, 'expected at least one data row')
-        self.assertEqual(list(upload[0]), ['Frequency', 'G Storage', 'G Loss'])
-        self.assertIsInstance(upload[0]['Frequency'], (int, float))
+        assert_rows_are_the_files(
+            self, upload, os.path.join(TRIVE_FILES_DIR, self._FREQ_FILE),
+            ['Frequency', 'G Storage', 'G Loss'])
 
     def test_temperature_upload_data_names_the_modulus_g(self):
         """A sweep's Uploaded Data columns read Temperature, G Storage and
-        G Loss."""
+        G Loss, and hold every row of the file, coldest first."""
+        name = 'agilus30 (8) Temperature Ramp clean.txt'
         resp = self._post({
-            'file_name': 'agilus30 (8) Temperature Ramp clean.txt',
+            'file_name': name,
             'domain': 'temperature', 'number_of_prony': 5,
         })
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         upload = json.loads(resp.data)['response']['upload-data']
-        self.assertTrue(upload, 'expected at least one data row')
-        self.assertEqual(list(upload[0]),
-                         ['Temperature', 'G Storage', 'G Loss'])
+        assert_rows_are_the_files(
+            self, upload, os.path.join(TRIVE_FILES_DIR, name),
+            ['Temperature', 'G Storage', 'G Loss'])
 
-    def test_charts_name_the_modulus_g_and_the_coefficients_g_i(self):
-        """The response's complex charts title their panels G Storage and
+    def test_every_chart_key_holds_its_own_figure(self):
+        """Each chart key's axes and panels are those of the figure it is
+        named for: the frequency charts name the modulus G Storage and
         G Loss, and the spectrum's y axis reads Prony Coefficient, g_i (Pa)."""
-        resp = self._post(self._freq_body())
+        resp = self._post(self._freq_body(
+            transform_method='manual', shift_file_name=self._SHIFT_FILE))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         response = json.loads(resp.data)['response']
-        for key, want in (
-                ('complex-chart', {'Modulus=G Storage', 'Modulus=G Loss'}),
-                ('complex-tand-chart',
-                 {'Modulus=G Storage', 'Modulus=tan delta'})):
-            titles = {a.get('text') for a in
-                      response[key]['layout'].get('annotations', [])
-                      if (a.get('text') or '').startswith('Modulus=')}
-            self.assertSetEqual(titles, want, key)
-        spectrum = response['relaxation-spectrum-chart']['layout']
-        self.assertEqual(spectrum['yaxis']['title']['text'],
-                         'Prony Coefficient, gᵢ (Pa)')
+        # x axis title, y axis title, panels
+        figures = {
+            'complex-chart': ('Frequency (rad/s)', 'Modulus (Pa)',
+                              {'G Storage', 'G Loss'}),
+            'complex-tand-chart': ('Frequency (rad/s)', 'Modulus (Pa)',
+                                   {'G Storage', 'tan delta'}),
+            'relaxation-chart': ('Time (s)', 'Relaxation Modulus (Pa)',
+                                 set()),
+            'relaxation-spectrum-chart': ('Relaxation Time, 𝜏 (s)',
+                                          'Prony Coefficient, gᵢ (Pa)',
+                                          set()),
+            'complex-temp-chart': ('Temperature (C)', 'Modulus (Pa)',
+                                   {"G'", "G''"}),
+            'temp-tand-chart': ('Temperature (C)', 'Modulus (Pa)',
+                                {"G'", 'tan delta'}),
+            'shift-chart': ('Temperature (C)', 'Shift Factor, a<sub>T</sub>',
+                            set()),
+        }
+        for key, want in figures.items():
+            with self.subTest(key=key):
+                layout = response[key]['layout']
+                texts = [a.get('text') or '' for a in
+                         layout.get('annotations', [])]
+                panels = {t[len('Modulus='):] for t in texts
+                          if t.startswith('Modulus=')}
+                self.assertEqual((layout['xaxis']['title']['text'],
+                                  layout['yaxis']['title']['text'],
+                                  panels), want)
+
+    def test_fit_settings_adds_the_coefficients_to_the_relaxation_chart(self):
+        """fit_settings true draws the table's g_i against tau_i as markers
+        on the relaxation chart; false or absent draws no markers there."""
+        for extra, drawn in (({}, False), ({'fit_settings': False}, False),
+                             ({'fit_settings': True}, True)):
+            with self.subTest(**extra):
+                resp = self._post(self._freq_body(**extra))
+                self.assertEqual(resp.status_code, 200, resp.data[:400])
+                response = json.loads(resp.data)['response']
+                markers = [t for t in response['relaxation-chart']['data']
+                           if t.get('mode') == 'markers']
+                self.assertEqual(len(markers), int(drawn))
+                if drawn:
+                    terms = [row for row in response['mytable']
+                             if row['tau_i'] != 'inf']
+                    self.assertEqual(len(terms), 5)
+                    np.testing.assert_allclose(
+                        trace_x(markers[0]), [r['tau_i'] for r in terms])
+                    np.testing.assert_allclose(
+                        trace_y(markers[0]), [r['g_i'] for r in terms])
 
     def test_mytable_records_have_expected_keys(self):
         # An unsmoothed fit has no covariance, so no bounds columns.
@@ -365,8 +436,14 @@ class TestExtractRoute(unittest.TestCase):
         self.assertEqual(resp.status_code, 404)
 
     def test_number_of_prony_out_of_range_returns_400(self):
-        resp = self._post(self._freq_body(number_of_prony=999))
-        self.assertEqual(resp.status_code, 400)
+        """A grid size that is not a whole number from 1 to 100 is a 400
+        giving that range."""
+        for N in (-1, 0, 5.0, 101, 999):
+            with self.subTest(number_of_prony=N):
+                resp = self._post(self._freq_body(number_of_prony=N))
+                self.assertEqual(resp.status_code, 400, resp.data[:400])
+                self.assertIn('between 1 and 100',
+                              json.loads(resp.data)['message'])
 
     # ------------------------------------------------------------------
     # Frequency→temperature shift-file conversion (viz-only path)
@@ -776,35 +853,87 @@ class TestExtractRouteErrorColumns(unittest.TestCase):
         resp = self._post(self._body(name))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         upload = json.loads(resp.data)['response']['upload-data']
-        self.assertEqual(
-            set(upload[0]), {'Frequency', 'G Storage', 'G Loss', 'Error'},
-        )
+        assert_rows_are_the_files(
+            self, upload, os.path.join(self._tmpdir.name, name),
+            ['Frequency', 'G Storage', 'G Loss', 'Error'], delimiter='\t')
 
     def test_per_modulus_error_columns_returns_200_and_are_echoed(self):
         name = self._write('per_modulus_err.tsv', self._rows(5))
         resp = self._post(self._body(name))
         self.assertEqual(resp.status_code, 200, resp.data[:400])
         upload = json.loads(resp.data)['response']['upload-data']
-        self.assertEqual(
-            set(upload[0]),
-            {'Frequency', 'G Storage', 'G Loss', 'G Storage Error', 'G Loss Error'},
-        )
+        assert_rows_are_the_files(
+            self, upload, os.path.join(self._tmpdir.name, name),
+            ['Frequency', 'G Storage', 'G Loss', 'G Storage Error',
+             'G Loss Error'], delimiter='\t')
 
-    def test_relative_error_zero_returns_400(self):
+    def _misfit(self, file_name, **settings):
+        """The misfit (chi^2/nu) captioned on an unsmoothed fit."""
+        resp = self._post(self._body(file_name, smoothness=0, **settings))
+        self.assertEqual(resp.status_code, 200, resp.data[:400])
+        layout = json.loads(resp.data)['response']['complex-chart']['layout']
+        (value,) = [m for a in layout['annotations'] for m in
+                    re.findall(r'^misfit \([^)]*\) = (\S+)', a['text'])]
+        return float(value)
+
+    def test_misfit_follows_the_error_setting_of_the_uploads_shape(self):
+        """Ten times the relative error, or with error columns ten times the
+        error scale, divides the misfit by 100. The setting for the other
+        shape leaves it alone."""
+        # Unsmoothed, a uniform factor on sigma cannot move the fit, so
+        # chi^2 goes exactly as its inverse square.
+        settings = {'relative_error': 0.02, 'error_scale': 1.0}
+        for n_cols, used, unused in (
+                (3, 'relative_error', 'error_scale'),
+                (4, 'error_scale', 'relative_error'),
+                (5, 'error_scale', 'relative_error')):
+            with self.subTest(n_cols=n_cols):
+                name = self._write(f'misfit_{n_cols}.tsv', self._rows(n_cols))
+                base = self._misfit(name, **settings)
+                self.assertGreater(base, 0.0)
+                raised = {k: self._misfit(name, **{**settings, k: 10 * v})
+                          for k, v in settings.items()}
+                np.testing.assert_allclose(raised[used], base / 100,
+                                           rtol=0.01)
+                self.assertEqual(raised[unused], base)
+
+    def test_relative_error_zero_or_negative_returns_400(self):
         # The other route to the same division by zero: with no error columns
         # the synthesized sigma is |E*| * relative_error.
         name = self._write('plain.tsv', self._rows(3))
-        resp = self._post(self._body(name, relative_error=0))
-        self.assertEqual(resp.status_code, 400, resp.data[:400])
-        self.assertIn('relative error must be positive', json.loads(resp.data)['message'])
+        for value in (0, -0.01):
+            with self.subTest(relative_error=value):
+                resp = self._post(self._body(name, relative_error=value))
+                self.assertEqual(resp.status_code, 400, resp.data[:400])
+                self.assertIn('relative error must be positive',
+                              json.loads(resp.data)['message'])
 
-    def test_error_scale_zero_returns_400(self):
+    def test_error_scale_zero_or_negative_returns_400(self):
         # Same division by zero via the columns branch, where std_scale
         # multiplies the file's own sigmas.
         name = self._write('scaled_err.tsv', self._rows(4))
-        resp = self._post(self._body(name, error_scale=0))
+        for value in (0, -1.0):
+            with self.subTest(error_scale=value):
+                resp = self._post(self._body(name, error_scale=value))
+                self.assertEqual(resp.status_code, 400, resp.data[:400])
+                self.assertIn('error scale must be positive',
+                              json.loads(resp.data)['message'])
+
+    def test_negative_smoothness_returns_400(self):
+        name = self._write('plain.tsv', self._rows(3))
+        resp = self._post(self._body(name, smoothness=-0.1))
         self.assertEqual(resp.status_code, 400, resp.data[:400])
-        self.assertIn('error scale must be positive', json.loads(resp.data)['message'])
+        self.assertIn('smoothness must be non-negative',
+                      json.loads(resp.data)['message'])
+
+    def test_fit_settings_that_is_not_a_boolean_returns_400(self):
+        name = self._write('plain.tsv', self._rows(3))
+        for value in ('x', None):
+            with self.subTest(fit_settings=value):
+                resp = self._post(self._body(name, fit_settings=value))
+                self.assertEqual(resp.status_code, 400, resp.data[:400])
+                self.assertIn('fit settings must be either True or False',
+                              json.loads(resp.data)['message'])
 
     def test_blank_numeric_fields_return_400(self):
         # An emptied number input travels as '' (v-model.number cannot coerce
@@ -1233,6 +1362,20 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
         self.assertEqual(len(table), self.N_KEPT)
         self.assertTrue(all(list(r) == ['Temperature', 'a_T']
                             for r in table), table[:2])
+
+    def test_missing_shift_reference_file_is_a_404_only_when_it_is_used(self):
+        """A shift_reference_file that does not exist is a 404 naming it.
+        Beside a shift_file_name the reference is not used, and the answer is
+        the 200 given without it."""
+        missing = 'no-such-reference.tsv'
+        resp = self._post(self.EDGE, shift_reference_file=missing)
+        self.assertEqual(resp.status_code, 404, resp.data[:400])
+        self.assertIn(missing, json.loads(resp.data)['message'])
+        table = {'shift_file_name': self.PEAKLESS_TABLE}
+        self.assertEqual(
+            self._ok(self._post(self.PEAKLESS, **table,
+                                shift_reference_file=missing)),
+            self._ok(self._post(self.PEAKLESS, **table)))
 
     def test_shift_file_drives_bt_without_estimating_a_reference(self):
         """With shift_file_name the table drives the transform: a peakless
