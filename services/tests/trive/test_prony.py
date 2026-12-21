@@ -3811,6 +3811,28 @@ class TestPlateauDistinguishability(unittest.TestCase):
                 self.assertIs(got[2].plateau_indistinguishable,
                               bool(z2 < threshold))
 
+    def test_a_stopped_short_nnls_floor_does_not_overturn_the_held_solve(
+            self):
+        """An nnls that stops at a feasible point above its minimum gives a
+        residual that is no lower bound on V0 - V1, so the floor must not
+        settle a verdict the E_eq = 0 solve gives the other way."""
+        fixture, N, smoothness = 'cavaille-indistinguishable', 20, 0.01
+        data = self._data(fixture)
+        want = self._fit(data, N, smoothness)
+        self.assertGreater(want[1][0], 0)
+        z2, threshold, upper, _ = self._reference(data, want, smoothness)
+        self.assertLess(z2, threshold)
+        self.assertGreaterEqual(upper, threshold)
+
+        def stopped_at_zero(A, b, *args, **kwargs):
+            # c = 0 is feasible; its residual is all of b.
+            return np.zeros(A.shape[1]), np.linalg.norm(b)
+
+        with mock.patch.object(objective, 'nnls', stopped_at_zero):
+            got = self._fit(data, N, smoothness)
+        self._assert_same_fit(got, want)
+        self.assertIs(got[2].plateau_indistinguishable, True)
+
     def test_a_settling_bound_reports_its_verdict_with_nothing_left(self):
         """A main solve that used the whole budget leaves no time for the
         E_eq = 0 solve, but a verdict a bound settles is still reported."""
