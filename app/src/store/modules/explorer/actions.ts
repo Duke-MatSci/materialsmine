@@ -149,11 +149,14 @@ export default {
       );
     }
   },
+  // Resolves to whether this request's results reached the store. `retry` is
+  // what the error message's Retry button runs; it stays out of the request.
   async fetchDynamfitData(
     { commit, dispatch, rootGetters, state }: Context,
     payload: any
-  ): Promise<void> {
-    if (!payload.file_name) return;
+  ): Promise<boolean> {
+    const { retry, ...fields } = payload;
+    if (!fields.file_name) return false;
 
     // Reset bumps this counter. A fit that was already in flight when the user
     // hit Reset must not repopulate the charts, nor raise a "file not found"
@@ -168,7 +171,7 @@ export default {
           'Content-Type': 'application/json',
           Authorization: 'Bearer ' + token,
         },
-        body: JSON.stringify({ ...payload }),
+        body: JSON.stringify(fields),
         method: 'POST',
       });
 
@@ -196,7 +199,7 @@ export default {
         };
         dispatch('contact/contactUs', data, { root: true });
       }
-      if (gen !== state.dynamfitResetCount) return;
+      if (gen !== state.dynamfitResetCount) return false;
       commit('setDynamfitData', data);
       // Server-side cautions that don't fail the request — today, an estimated
       // Tg sitting suspiciously close to the data's temperature edge, or rows
@@ -209,19 +212,21 @@ export default {
           { root: true }
         );
       }
+      return true;
     } catch (err: any) {
-      if (gen !== state.dynamfitResetCount) return;
+      if (gen !== state.dynamfitResetCount) return false;
       // An expired session already put up its own prompt, with a Log in button
       // that a second snackbar would only overwrite — and retrying with the
       // dead token would just fail again.
-      if (err?.cause === 401) return;
+      if (err?.cause === 401) return false;
       const snackbar: any = { message: err.message, type: 'error' };
       if (err?.cause === 400) {
         snackbar.duration = 3000;
       } else {
-        snackbar.action = () => dispatch('fetchDynamfitData', payload);
+        snackbar.action = retry ?? (() => dispatch('fetchDynamfitData', payload));
       }
       commit('setSnackbar', snackbar, { root: true });
+      return false;
     }
   },
 

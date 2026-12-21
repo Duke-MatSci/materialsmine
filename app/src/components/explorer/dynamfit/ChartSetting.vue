@@ -758,6 +758,9 @@ const skipTtspWatchers = ref(false);
 // watcher queue. Every watcher that can start a fit checks it, so tearing the
 // session down never fires a request against the file we just deleted.
 const resetting = ref(false);
+// Counts the times the ω-T setup was cleared (Reset, unticking, new data). An
+// answer to a request sent before the latest clearing leaves the panel alone.
+let ttspClearings = 0;
 
 // Computed
 const token = computed(() => store.getters['auth/token']);
@@ -849,6 +852,7 @@ const isShiftFile = computed(() => {
 // Methods
 const resetAll = async (): Promise<void> => {
   resetting.value = true;
+  ttspClearings++;
 
   // Unconditionally, not just when a file exists: the toast we most need to
   // clear is the one raised by a failed fit that never produced a file.
@@ -915,6 +919,7 @@ const applyDefaultPronyTerms = (fileText: string): void => {
 // ω-T checkbox, reference-temperature and estimate watchers from arming the
 // Update link or refitting over a reset.
 const resetTtspSegment = (): void => {
+  ttspClearings++;
   skipTtspWatchers.value = true;
   transformMethod.value = '';
   referenceTemperature.value = null;
@@ -1084,7 +1089,17 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
   }
 
   store.commit('explorer/setDynamfitDomain', selectedProperty.value);
-  await store.dispatch('explorer/fetchDynamfitData', payload);
+  const clearings = ttspClearings;
+  const arrived = await store.dispatch('explorer/fetchDynamfitData', {
+    ...payload,
+    retry: () => updateChart(fromUpdate),
+  });
+  if (clearings !== ttspClearings) return;
+  if (!arrived) {
+    // The section stays as the user left it, ready for another Update.
+    if (ttsp.value) updateBtn.value = true;
+    return;
+  }
   updateBtn.value = false;
   // Gate on what was actually SENT, not on transformMethod being set: with the
   // box unchecked the payload says 'none', and treating that as "applied" used
