@@ -62,14 +62,13 @@ RELATIVE_ERROR_DEFAULT = 0.01  # a fraction (1%)
 
 class _ChartResult(tuple):
     """update_line_chart's result tuple, carrying the grid size the fit ran
-    with as number_of_prony and the fit's plateau BIC test as plateau_z and
-    plateau_indistinguishable (all None when no fit ran)."""
+    with as number_of_prony and the fit's plateau BIC verdict as
+    plateau_indistinguishable (both None when no fit ran)."""
 
-    def __new__(cls, items, number_of_prony, plateau_z=None,
+    def __new__(cls, items, number_of_prony,
                 plateau_indistinguishable=None):
         result = super().__new__(cls, items)
         result.number_of_prony = number_of_prony
-        result.plateau_z = plateau_z
         result.plateau_indistinguishable = plateau_indistinguishable
         return result
 
@@ -159,7 +158,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             beyond the shift-factor file's a_T range (_view_drop).
         The tuple also carries number_of_prony as an attribute: the grid
         size the fit ran with, len(tau_i); None on the temperature preview.
-        Likewise plateau_z and plateau_indistinguishable, the fit's BIC test
+        Likewise plateau_indistinguishable, the verdict of the fit's BIC test
         of the equilibrium modulus (see fit._plateau_test); None on the
         temperature preview.
 
@@ -411,8 +410,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
 
     return _ChartResult((fig1, fig11, fig2, fig3, fig4, fig41, coef_records,
                          shift_fig, shift_records, max_prony, warnings),
-                        len(tau_i), fit_quality.plateau_z,
-                        fit_quality.plateau_indistinguishable)
+                        len(tau_i), fit_quality.plateau_indistinguishable)
 
 
 def _bt_drop(temp_sweep_data, Tg):

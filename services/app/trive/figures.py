@@ -240,15 +240,11 @@ def _annotate_plateau(figs, quality, E_eq, rows) -> None:
         rows (int): Rows given to the fit; the test counts n = 2 * rows
             residuals (storage and loss).
     """
-    if (quality is None or quality.plateau_z is None
-            or quality.plateau_indistinguishable is not True
+    if (quality is None or quality.plateau_indistinguishable is not True
             or not E_eq > 0.0):
         return
-    threshold = math.sqrt(math.log(2 * rows))
-    _stamp_notice(figs, (
-        "equilibrium modulus not distinguishable from zero "
-        f"(BIC: z = {quality.plateau_z:.3g} < √(ln n) = {threshold:.3g})"
-    ))
+    _stamp_notice(
+        figs, "equilibrium modulus not distinguishable from zero (BIC)")
 
 
 def _place_tan_delta_axis(fig) -> None:

@@ -52,14 +52,14 @@ from .objective import (
 # chi2_reduced divides by the residual count less those terms (and less a
 # nonzero equilibrium modulus) rather than the classical n - m.
 #
-# plateau_z and plateau_indistinguishable are the BIC test of a nonzero
+# plateau_indistinguishable is the verdict of the BIC test of a nonzero
 # equilibrium modulus (see fit._plateau_test); None when the fit has no
 # equilibrium term or the held-at-zero solve failed.
 _FitQuality = namedtuple(
     '_FitQuality',
     'chi2_reduced neg_log_posterior curvature covariance effective_terms '
-    'plateau_z plateau_indistinguishable',
-    defaults=(None, None, None, None),
+    'plateau_indistinguishable',
+    defaults=(None, None, None),
 )
 
 
@@ -195,9 +195,8 @@ def _prony_fit_quality(
         when smoothness is 0 or Hess V is not positive definite.
         effective_terms is npen - lam * tr(L.T @ L @ covariance), the
         penalized terms the data rather than the penalty determined (MacKay's
-        gamma), or None without a covariance. plateau_z and
-        plateau_indistinguishable are left None; smooth_prony_fit fills
-        them in.
+        gamma), or None without a covariance. plateau_indistinguishable
+        is left None; smooth_prony_fit fills it in.
     """
     m = len(logcoefs)
     npen = m - solid

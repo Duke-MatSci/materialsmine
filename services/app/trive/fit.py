@@ -206,16 +206,18 @@ def _newton_minimize(loss, x0: np.ndarray, budget: float):
 
 
 def _plateau_test(quality: _FitQuality, n_resid: int, V1: float = None,
-                  held_at_zero=None) -> _FitQuality:
+                  held_at_zero=None, bounds=None) -> _FitQuality:
     """
     Add the BIC test of E_eq > 0 against E_eq = 0 to a fit's quality.
 
-    z = sqrt(max(0, V0 - V1)) is deflated by sqrt(max(1, chi2_reduced))
-    against stated errors that are too small, and the plateau is
-    indistinguishable from zero when that squared is below ln(n_resid).
-    The fit itself is never touched: if the held-at-zero minimum V0 cannot
-    be computed (any Exception, what the main solve left of the time
-    budget run out, or a non-finite result) both values are None.
+    With z**2 = max(0, V0 - V1), the plateau is indistinguishable from zero
+    when z**2 / max(1, chi2_reduced) is below ln(n_resid): the deflation
+    guards against stated errors that are too small. bounds, when given, is
+    (upper, floor) with floor <= V0 - V1 <= upper; an upper bound below the
+    threshold or a floor at or above it settles the verdict without V0.
+    The fit itself is never touched: if V0 is needed and cannot be computed
+    (any Exception, what the main solve left of the time budget run out,
+    or a non-finite result) the verdict is None.
 
     Parameters:
         quality (_FitQuality): The fit's quality without the test.
@@ -225,24 +227,32 @@ def _plateau_test(quality: _FitQuality, n_resid: int, V1: float = None,
         held_at_zero (callable or None): Returns V0; None (the default)
             when the fit pinned E_eq at exactly zero, which makes z
             exactly 0.
+        bounds (tuple or None): (upper, floor) on V0 - V1; a non-finite
+            bound settles nothing.
 
     Returns:
-        _FitQuality: quality with plateau_z and plateau_indistinguishable.
+        _FitQuality: quality with plateau_indistinguishable.
     """
     if held_at_zero is None:
-        return quality._replace(
-            plateau_z=0.0, plateau_indistinguishable=True)
+        return quality._replace(plateau_indistinguishable=True)
+    chi2 = quality.chi2_reduced
+    scale = max(1.0, 1.0 if chi2 is None else chi2)
+    threshold = np.log(n_resid) * scale
+    if bounds is not None:
+        upper, floor = bounds
+        if np.isfinite(upper) and upper < threshold:
+            return quality._replace(plateau_indistinguishable=True)
+        if np.isfinite(floor) and floor >= threshold:
+            return quality._replace(plateau_indistinguishable=False)
     try:
         V0 = held_at_zero()
     except (Exception, _NewtonBudgetExceeded):
         return quality
     z = np.sqrt(max(0.0, V0 - V1))
-    chi2 = quality.chi2_reduced
-    z_eff = z / np.sqrt(max(1.0, 1.0 if chi2 is None else chi2))
+    z_eff = z / np.sqrt(scale)
     if not (np.isfinite(V0) and np.isfinite(z_eff)):
         return quality
     return quality._replace(
-        plateau_z=float(z_eff),
         plateau_indistinguishable=bool(z_eff ** 2 < np.log(n_resid)))
 
 
@@ -445,10 +455,10 @@ def smooth_prony_fit(
         the log-coefficients, is None there too and wherever Hess V is not
         positive definite; its rows follow E_i (equilibrium first when
         solid) except on the clamped path, which covers the N decaying
-        terms only. quality.plateau_z and quality.plateau_indistinguishable
-        are the BIC test of the equilibrium modulus against zero (see
+        terms only. quality.plateau_indistinguishable
+        is the BIC verdict on the equilibrium modulus against zero (see
         _plateau_test): None without solid or when the held-at-zero solve
-        fails, and 0.0 and True when the fit pinned E_eq at exactly zero.
+        is needed and fails, and True when the fit pinned E_eq at zero.
 
     Raises:
         SmoothPronyFitTimeout: the Newton solve outran _NEWTON_TIME_BUDGET.
@@ -597,4 +607,13 @@ def smooth_prony_fit(
 
     with np.errstate(over='ignore', invalid='ignore'):
         V1 = problem.fun(result.x)
-    return tau_i, E_i, _plateau_test(quality, n_res, V1, held_at_zero)
+        # V0 - V1 lies between the penalty-free minimum with E_eq held at 0
+        # and the clamped loss at the fit's own decaying terms.
+        upper = E_i[0] ** 2 * problem._r0_sq
+        try:
+            clamped = problem._clamped
+            floor = nnls(clamped._basis, clamped._data)[1] ** 2 - V1
+        except Exception:
+            floor = np.nan
+    return tau_i, E_i, _plateau_test(
+        quality, n_res, V1, held_at_zero, (upper, floor))

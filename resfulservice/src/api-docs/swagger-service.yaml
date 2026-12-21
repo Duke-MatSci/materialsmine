@@ -1706,7 +1706,7 @@ paths:
           null the server sizes the relaxation grid from the span of the fitted curve.
           The response reports the grid size fitted as number_of_prony (null when no
           fit ran), and the fit's BIC test of a nonzero equilibrium modulus as
-          plateau_z and plateau_indistinguishable (null when no fit ran or the
+          plateau_indistinguishable (null when no fit ran or the
           test could not be computed).
         required: true
         content:
