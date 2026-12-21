@@ -103,7 +103,7 @@ def extract_data_from_file(request_id):
         Tg = data.get('Tg')
         if shift_model == 'BT' and Tg == '':
             Tg = None
-        Tg = as_float_or_none(Tg, 'Tg')
+        Tg = as_float_or_none(Tg, 'The reference temperature')
 
         Tg_estimate = data.get('Tg_estimate', False)
 
@@ -161,6 +161,9 @@ def extract_data_from_file(request_id):
             return jsonify({'message': f"File '{file_name}' is empty"}), 400
 
         if shift_file_name:
+            if not check_file_exists(shift_file_name):
+                return jsonify(
+                    {'message': f"File '{shift_file_name}' not found"}), 404
             shiftData = upload_init(shift_file_name, 'shift')
         else:
             shiftData = None
