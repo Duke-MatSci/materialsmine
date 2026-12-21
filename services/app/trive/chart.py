@@ -390,7 +390,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
     # plateau notice stacks above it, the decimation notice above that and
     # the grid suggestion above all. See _stamp_notice.
     _annotate_fit_quality((fig1, fig11), fit_quality)
-    _annotate_plateau((fig1, fig11), fit_quality, E_i[0], len(omega_arr))
+    _annotate_plateau((fig1, fig11), fit_quality, E_i[0])
     _annotate_decimation((fig1, fig11), freq_decimation)
     _annotate_grid_suggestion((fig1, fig11), len(tau_i), resolution,
                               max_prony)

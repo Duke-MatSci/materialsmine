@@ -54,7 +54,7 @@ from .objective import (
 #
 # plateau_indistinguishable is the verdict of the BIC test of a nonzero
 # equilibrium modulus (see fit._plateau_test); None when the fit has no
-# equilibrium term or the held-at-zero solve failed.
+# equilibrium term or the held-at-zero solve was needed and failed.
 _FitQuality = namedtuple(
     '_FitQuality',
     'chi2_reduced neg_log_posterior curvature covariance effective_terms '

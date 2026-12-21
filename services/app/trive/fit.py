@@ -303,6 +303,8 @@ class _PlateauProjectedProblem:
         # off r0, for E_eq > 0. The projector is applied once to each array
         # rather than materialized.
         rest = basis[:, 1:]
+        self._data = data
+        self._rest = rest
         self._clamped = _PronyLoss(
             data, rest, scaled_smoothness, False, log_cap)
         self._free = _PronyLoss(
@@ -319,6 +321,22 @@ class _PlateauProjectedProblem:
         """
         resid = self._clamped.residual(logcoefs)
         return max(0.0, (self._r0 @ resid) / self._r0_sq)
+
+    def held_at_zero_bounds(self, logcoefs: np.ndarray, V1: float) -> tuple:
+        """(upper, floor) on V0 - V1, V0 the clamped loss's minimum and V1
+        the loss at logcoefs.
+
+        The clamped loss at logcoefs exceeds V1 by exactly
+        E_eq**2 (r0 . r0), and dropping the penalty can only lower V0, to
+        the NNLS minimum of the clamped system. A floor nnls cannot compute
+        is NaN, which settles nothing.
+        """
+        upper = self.equilibrium(logcoefs) ** 2 * self._r0_sq
+        try:
+            floor = nnls(self._rest, self._data)[1] ** 2 - V1
+        except Exception:
+            floor = np.nan
+        return upper, floor
 
     def _loss(self, logcoefs: np.ndarray) -> _PronyLoss:
         return self._free if self.equilibrium(logcoefs) > 0 else self._clamped
@@ -607,13 +625,5 @@ def smooth_prony_fit(
 
     with np.errstate(over='ignore', invalid='ignore'):
         V1 = problem.fun(result.x)
-        # V0 - V1 lies between the penalty-free minimum with E_eq held at 0
-        # and the clamped loss at the fit's own decaying terms.
-        upper = E_i[0] ** 2 * problem._r0_sq
-        try:
-            clamped = problem._clamped
-            floor = nnls(clamped._basis, clamped._data)[1] ** 2 - V1
-        except Exception:
-            floor = np.nan
-    return tau_i, E_i, _plateau_test(
-        quality, n_res, V1, held_at_zero, (upper, floor))
+        bounds = problem.held_at_zero_bounds(result.x, V1)
+    return tau_i, E_i, _plateau_test(quality, n_res, V1, held_at_zero, bounds)

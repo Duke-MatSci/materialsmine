@@ -225,7 +225,7 @@ def _annotate_fit_quality(figs, quality) -> None:
     _stamp_notice(figs, " | ".join(parts + ["lower is better"]))
 
 
-def _annotate_plateau(figs, quality, E_eq, rows) -> None:
+def _annotate_plateau(figs, quality, E_eq) -> None:
     """
     Say so when the fitted equilibrium modulus is above zero but the BIC
     test cannot tell it from zero.
@@ -237,8 +237,6 @@ def _annotate_plateau(figs, quality, E_eq, rows) -> None:
         figs: Iterable of plotly Figures to annotate.
         quality (_FitQuality): Scores from smooth_prony_fit, or None.
         E_eq (float): The fitted equilibrium modulus.
-        rows (int): Rows given to the fit; the test counts n = 2 * rows
-            residuals (storage and loss).
     """
     if (quality is None or quality.plateau_indistinguishable is not True
             or not E_eq > 0.0):
