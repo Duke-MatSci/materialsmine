@@ -616,13 +616,13 @@ class TestExtractRouteGridSize(unittest.TestCase):
 
 class TestExtractRoutePlateauTest(unittest.TestCase):
     """
-    E2E: the response carries the fit's plateau BIC test, plateau_z as a
-    JSON number and plateau_indistinguishable as a JSON boolean, in both
-    domains; the temperature preview, which runs no fit, carries both null.
+    E2E: the response carries the fit's plateau BIC verdict,
+    plateau_indistinguishable, as a JSON boolean in both domains, and no
+    plateau_z; the temperature preview, which runs no fit, carries the
+    verdict null.
     """
 
     _orig_files_dir = None
-    KEYS = ('plateau_z', 'plateau_indistinguishable')
 
     @classmethod
     def setUpClass(cls):
@@ -663,13 +663,10 @@ class TestExtractRoutePlateauTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(qualities), 1)
         quality, = qualities
-        self.assertIsNotNone(quality.plateau_z)
         self.assertIsNotNone(quality.plateau_indistinguishable)
-        for key in self.KEYS:
-            self.assertIn(key, sorted(response))
-        self.assertIs(type(response['plateau_z']), float)
+        self.assertNotIn('plateau_z', sorted(response))
+        self.assertIn('plateau_indistinguishable', sorted(response))
         self.assertIs(type(response['plateau_indistinguishable']), bool)
-        self.assertEqual(response['plateau_z'], quality.plateau_z)
         self.assertEqual(response['plateau_indistinguishable'],
                          quality.plateau_indistinguishable)
 
@@ -695,10 +692,9 @@ class TestExtractRoutePlateauTest(unittest.TestCase):
         })
         self.assertEqual(status, 200)
         self.assertEqual(qualities, [])
-        for key in self.KEYS:
-            with self.subTest(key=key):
-                self.assertIn(key, sorted(response))
-                self.assertIsNone(response[key])
+        self.assertNotIn('plateau_z', sorted(response))
+        self.assertIn('plateau_indistinguishable', sorted(response))
+        self.assertIsNone(response['plateau_indistinguishable'])
 
 
 class TestExtractRouteErrorColumns(unittest.TestCase):

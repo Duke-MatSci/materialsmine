@@ -3012,9 +3012,9 @@ def _unresolved_plateau_upload(n_rows):
 
 class TestUpdateLineChartPlateauNotice(unittest.TestCase):
     """fig1 and fig11 carry a notice when the fit's equilibrium modulus is
-    above zero but not distinguishable from it, naming z_eff and the
-    threshold sqrt(ln n), n twice the rows the fit was given. No other
-    figure carries it, and it sits directly above the fit-quality readout."""
+    above zero but not distinguishable from it, naming the BIC test but no
+    number. No other figure carries it, and it sits directly above the
+    fit-quality readout."""
 
     MARK = 'not distinguishable from zero'
     # A shift-factor table on a frequency upload builds fig4, fig41 and the
@@ -3074,11 +3074,7 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
                 relative_error=1.0, shift_model='BT', Tg=Tg))
         return cls._cache['bt']
 
-    @staticmethod
-    def _expected(plateau_z, rows):
-        threshold = np.sqrt(np.log(2 * rows))
-        return ("equilibrium modulus not distinguishable from zero "
-                f"(BIC: z = {plateau_z:.3g} < √(ln n) = {threshold:.3g})")
+    EXPECTED = 'equilibrium modulus not distinguishable from zero (BIC)'
 
     @classmethod
     def _plateau_notices(cls, fig):
@@ -3094,14 +3090,13 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
         return [a.text for a in captions], len({a.y for a in captions})
 
     def _assert_noticed(self, run):
-        result, fit_kwargs, (_, E_i, quality) = run
+        result, _, (_, E_i, quality) = run
         self.assertGreater(E_i[0], 0.0)
         self.assertIs(quality.plateau_indistinguishable, True)
-        expected = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
         for index in (0, 1):
             with self.subTest(figure=index):
                 self.assertEqual(self._plateau_notices(result[index]),
-                                 [expected])
+                                 [self.EXPECTED])
 
     def _assert_unnoticed(self, run):
         result = run[0]
@@ -3110,8 +3105,8 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
                 self.assertEqual(self._plateau_notices(result[index]), [])
 
     def test_only_the_complex_figures_carry_the_notice(self):
-        """An unresolved plateau above zero is noticed on fig1 and fig11
-        with z_eff and sqrt(ln n), and on no other figure."""
+        """An unresolved plateau above zero is noticed on fig1 and fig11,
+        and on no other figure."""
         result = self._unresolved()[0]
         self._assert_noticed(self._unresolved())
         for index in (2, 3, 4, 5, 7):
@@ -3141,12 +3136,11 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
         self._assert_unnoticed(resolved)
 
     def test_missing_verdict_has_no_notice(self):
-        """With plateau_z and plateau_indistinguishable None there is no
-        notice, on the fit that is noticed when they are set."""
+        """With plateau_indistinguishable None there is no notice, on the
+        fit that is noticed when it is set."""
         self._assert_noticed(self._unresolved())
         missing = self._unresolved(doctor=lambda q: q._replace(
-            plateau_z=None, plateau_indistinguishable=None),
-            key='missing')
+            plateau_indistinguishable=None), key='missing')
         self.assertGreater(missing[2][1][0], 0.0)
         self._assert_unnoticed(missing)
 
@@ -3161,23 +3155,14 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
                  if 'lower is better' in t], [])
         self._assert_noticed(bare)
 
-    def test_threshold_counts_the_rows_left_after_the_bt_drop(self):
-        """sqrt(ln n) uses n = twice the rows the fit was given, not the
-        rows uploaded."""
-        uploaded, run = self._bt_drop()
-        fitted = len(run[1]['omega'])
-        self.assertLess(fitted, uploaded)
-        self.assertNotEqual(f"{np.sqrt(np.log(2 * fitted)):.3g}",
-                            f"{np.sqrt(np.log(2 * uploaded)):.3g}")
-        self._assert_noticed(run)
-
     def test_notice_sits_directly_above_the_readout(self):
         """Bottom up: readout, plateau notice, then the grid suggestion and
         the Booij-Thoone drop notice in their usual order, each on its own
         row."""
         _, run = self._bt_drop()
-        result, fit_kwargs, (_, _, quality) = run
-        plateau = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
+        self._assert_noticed(run)
+        result = run[0]
+        plateau = self.EXPECTED
         for index in (0, 1):
             with self.subTest(figure=index):
                 texts, rows = self._stacked(result[index])
@@ -3193,13 +3178,13 @@ class TestUpdateLineChartPlateauNotice(unittest.TestCase):
     def test_notice_sits_below_the_decimation_notice(self):
         """On a decimated upload the decimation notice stacks above the
         plateau notice, which stays directly above the readout."""
-        result, fit_kwargs, (_, E_i, quality) = self._run(
+        result, _, (_, E_i, quality) = self._run(
             _unresolved_plateau_upload(5001), number_of_prony=10,
             smoothness=0.3, fit_settings=False, domain='frequency',
             relative_error=0.5)
         self.assertGreater(E_i[0], 0.0)
         self.assertIs(quality.plateau_indistinguishable, True)
-        plateau = self._expected(quality.plateau_z, len(fit_kwargs['omega']))
+        plateau = self.EXPECTED
         for index in (0, 1):
             with self.subTest(figure=index):
                 texts, rows = self._stacked(result[index])
