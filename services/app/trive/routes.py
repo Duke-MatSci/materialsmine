@@ -127,7 +127,7 @@ def extract_data_from_file(request_id):
 
         if number_of_prony is not None and (
                 number_of_prony not in range(1, 101)
-                or not isinstance(number_of_prony, int)):
+                or type(number_of_prony) is not int):
             # Named for the widget the value comes from, not for the wire field:
             # this string is shown to the user in a snackbar.
             return jsonify({'message': 'The relaxation grid size must be between 1 and 100'}), 400
