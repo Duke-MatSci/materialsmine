@@ -32,16 +32,6 @@ export default {
       dynamfitData: {},
       dynamfitTransformMethod: 'none',
       dynamfitManualFile: '',
-      dynamfitShiftCoefficients: {
-        C1: null,
-        C2: null,
-        Tg: null,
-        Ea: null,
-        TC: null,
-        a_T_ref: null,
-        chi2_reduced: null,
-        model: null,
-      },
       dynamfitSourceType: '',
       dynamfitFileMeta: {
         label: '',

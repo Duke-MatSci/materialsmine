@@ -63,12 +63,38 @@ export const PLOT_AREA_RATIO = 0.6;
 /** The shortest plot area in px; below it the curves are too cramped to read. */
 export const MIN_PLOT_AREA_HEIGHT = 260;
 
-/** The largest share of the window height the plot area and its vertical margins may fill. */
-export const MAX_FIGURE_VIEWPORT_FRACTION = 0.7;
+/**
+ * Space in px a figure keeps between its bottom edge and the window bottom on the first screen:
+ * the plot box's bottom padding and border, plus a few px.
+ */
+export const FIGURE_BOTTOM_GAP = 24;
+
+/**
+ * The window width in px below which the Tri-VE page stacks its settings panel above the plots,
+ * matching DynamFit.vue's md-small layout.
+ */
+export const STACKED_LAYOUT_WIDTH = 960;
+
+/**
+ * The room in px a figure has before FIGURE_BOTTOM_GAP: from its top on the first screen to the
+ * window bottom, or the whole window height when a stacked settings panel pushes it off that
+ * screen.
+ */
+export function figureRoom(
+  windowWidth: number,
+  windowHeight: number,
+  firstScreenTop: number
+): number {
+  if (windowWidth < STACKED_LAYOUT_WIDTH) return windowHeight;
+  return windowHeight - firstScreenTop;
+}
 
 /**
  * Height of a Tri-VE plot area in px: PLOT_AREA_RATIO of its width, capped so the whole figure
- * fits in MAX_FIGURE_VIEWPORT_FRACTION of the window, and never below MIN_PLOT_AREA_HEIGHT.
+ * ends FIGURE_BOTTOM_GAP above the window bottom, and never below MIN_PLOT_AREA_HEIGHT.
+ *
+ * The room is the one figureRoom gives, measured on the page's first screen (content scrolled to
+ * the top, toolbar shown), so the cap does not change on scroll.
  *
  * The floor wins over the cap, because in a very short window scrolling beats an unreadable
  * plot. The result is not rounded; callers round the figure height they set.
@@ -76,9 +102,9 @@ export const MAX_FIGURE_VIEWPORT_FRACTION = 0.7;
 export function targetPlotHeight(
   plotWidth: number,
   verticalMargins: number,
-  viewportHeight: number
+  room: number
 ): number {
-  const cap = MAX_FIGURE_VIEWPORT_FRACTION * viewportHeight - verticalMargins;
+  const cap = room - FIGURE_BOTTOM_GAP - verticalMargins;
   return Math.max(MIN_PLOT_AREA_HEIGHT, Math.min(PLOT_AREA_RATIO * plotWidth, cap));
 }
 
@@ -113,13 +139,13 @@ export const PLOT_UIREVISION = 'plotly-view';
  * Returns a deep copy, because Plotly writes into the layout it draws. The base is plain JSON.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function buildLayout(base: any, width: number, viewportHeight: number): any {
+export function buildLayout(base: any, width: number, room: number): any {
   const layout = JSON.parse(JSON.stringify(base));
   const margin = { ...DEFAULT_MARGIN, ...layout.margin };
   const plotHeight = targetPlotHeight(
     width - margin.l - margin.r,
     margin.t + margin.b,
-    viewportHeight
+    room
   );
   Object.assign(layout, {
     autosize: false,
@@ -169,10 +195,10 @@ export type HeightCorrection = { height: number; 'legend.y'?: number };
 export function heightCorrection(
   size: { w: number; h: number; t: number; b: number },
   figureHeight: number,
-  viewportHeight: number,
+  room: number,
   legendBelow: boolean
 ): HeightCorrection | null {
-  const target = targetPlotHeight(size.w, size.t + size.b, viewportHeight);
+  const target = targetPlotHeight(size.w, size.t + size.b, room);
   if (Math.abs(size.h - target) <= HEIGHT_TOLERANCE_PX) return null;
   const correction: HeightCorrection = { height: Math.round(figureHeight + target - size.h) };
   if (legendBelow) correction['legend.y'] = legendBelowY(target);

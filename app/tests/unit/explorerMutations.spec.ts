@@ -65,7 +65,7 @@ describe('explorer mutations — dynamfit file metadata', () => {
       dynamfit: {
         range: 40,
         fitSettings: true,
-        model: 'WLF',
+        model: 'Ridge',
         fileUpload: 'ramp.tsv',
       },
     });
@@ -77,37 +77,11 @@ describe('explorer mutations — dynamfit file metadata', () => {
   });
 });
 
-describe('explorer mutations — dynamfit shift coefficients', () => {
-  const fitted: ExplorerState['dynamfitShiftCoefficients'] = {
-    C1: 22.7,
-    C2: 190.2,
-    Tg: 20,
-    Ea: null,
-    TC: null,
-    a_T_ref: 1.0,
-    chi2_reduced: 0.211,
-    model: 'WLF',
-  };
-
-  it('setDynamfitShiftCoefficients stores every field, including the fitted model', () => {
+describe('explorer mutations — dynamfit transform method', () => {
+  it('setDynamfitTransformMethod stores Booij–Thoone', () => {
     const state = makeState();
-    mutations.setDynamfitShiftCoefficients(state, fitted);
-    expect(state.dynamfitShiftCoefficients).toEqual(fitted);
-  });
-
-  it('resetDynamfitShiftCoefficients nulls every field, including the fitted model', () => {
-    const state = makeState({ dynamfitShiftCoefficients: fitted });
-    mutations.resetDynamfitShiftCoefficients(state);
-    expect(state.dynamfitShiftCoefficients).toEqual({
-      C1: null,
-      C2: null,
-      Tg: null,
-      Ea: null,
-      TC: null,
-      a_T_ref: null,
-      chi2_reduced: null,
-      model: null,
-    });
+    mutations.setDynamfitTransformMethod(state, 'BT');
+    expect(state.dynamfitTransformMethod).toBe('BT');
   });
 });
 
@@ -117,7 +91,7 @@ describe('explorer mutations — grid size follows the term cap in a fit respons
       dynamfit: {
         range,
         fitSettings: true,
-        model: 'WLF',
+        model: 'Ridge',
         fileUpload: 'ramp.tsv',
       },
     });
@@ -132,7 +106,7 @@ describe('explorer mutations — grid size follows the term cap in a fit respons
       expect(state.dynamfit).toEqual({
         range: 23,
         fitSettings: true,
-        model: 'WLF',
+        model: 'Ridge',
         fileUpload: 'ramp.tsv',
       });
     }
@@ -181,7 +155,7 @@ describe('explorer mutations — a reported grid size writes nothing into dynamf
   // response that changed it would send a second request for the same fit.
   const withRange = (range: number | null): ExplorerState =>
     makeState({
-      dynamfit: { range, fitSettings: true, model: 'WLF', fileUpload: 'ramp.tsv' },
+      dynamfit: { range, fitSettings: true, model: 'Ridge', fileUpload: 'ramp.tsv' },
     });
 
   const expectUntouched = (state: ExplorerState, payload: Record<string, any>) => {

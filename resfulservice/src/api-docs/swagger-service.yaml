@@ -1704,8 +1704,13 @@ paths:
           A payload that contains the information required by the Tri-VE application.
           number_of_prony (an integer from 1 to 100) is optional; when it is absent or
           null the server sizes the relaxation grid from the span of the fitted curve.
+          sweep_frequency (a positive number in rad/s) is optional and defaults to 6.2832,
+          i.e. 1 Hz; it is the frequency a temperature sweep was measured at, or the one a
+          master curve's temperature view is drawn at.
           The response reports the grid size fitted as number_of_prony (null when no
-          fit ran).
+          fit ran), and the fit's BIC test of a nonzero equilibrium modulus as
+          plateau_indistinguishable (null when no fit ran or the
+          test could not be computed).
         required: true
         content:
           application/json:

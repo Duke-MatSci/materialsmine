@@ -16,6 +16,7 @@ here, so keeping it a leaf is what keeps those two acyclic.
 import functools
 
 import numpy as np
+from scipy.optimize import nnls
 
 
 # Second-difference stencil behind the smoothness penalty: the np.diff(..., n=2)
@@ -232,6 +233,29 @@ class _PronyLoss:
         to it."""
         return self._at(logcoefs)[1]
 
+    def unpenalized_floor(self) -> float:
+        """A certified lower bound on min ||data - basis c||**2 over c >= 0,
+        and so on this loss's minimum, since the penalty is never negative
+        and the log_cap only shrinks the set searched.
+
+        nnls returns the residual at the feasible point x where it stops:
+        the minimum to rounding when it converges, too high otherwise. So
+        its rnorm is not used. Weak duality at x gives a bound wherever nnls
+        stopped: with r = data - basis x and w = basis.T r, the minimum is
+        at least r.r + 2 x.w - 2 sum_j C_j max(w_j, 0), where C_j =
+        2 ||data|| / ||a_j|| bounds the optimum's j-th coefficient. That
+        bound rests on the columns' inner products being non-negative, as
+        in every weighted Prony basis and its QR reduction; a column of zero
+        norm adds nothing.
+        """
+        x = nnls(self._basis, self._data)[0]
+        r = self._data - self._basis @ x
+        w = self._basis.T @ r
+        norms = np.linalg.norm(self._basis, axis=0)
+        live = norms > 0
+        cap = 2 * np.linalg.norm(self._data) / norms[live]
+        return r @ r + 2 * (x @ w) - 2 * (cap @ np.maximum(w[live], 0))
+
     def fun(self, logcoefs: np.ndarray) -> float:
         """Loss, for scipy.optimize.minimize's fun=; +inf above log_cap."""
         if self._capped(logcoefs):
@@ -332,7 +356,7 @@ def _scaled_smoothness(smoothness: float, npen: int, dof: int,
     the penalty actually applies to the log curvature.
 
     Makes the knob mean the same thing on any upload. smoothness is the
-    manuscript's s, and scaled_smoothness the square root of its
+    knob's raw value, and scaled_smoothness the square root of the
     smoothness weight lam,
 
         scaled_smoothness**2 = lam

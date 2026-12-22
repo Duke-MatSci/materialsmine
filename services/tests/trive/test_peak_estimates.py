@@ -1,7 +1,7 @@
 """
-Unit tests for the public Tg and Tc estimates from a temperature sweep:
-estimate_tg reads the tan-delta peak, estimate_tc the E-loss peak, and each
-returns the peak temperature with the edge warning for it (or None).
+Unit tests for the public Tg estimate from a temperature sweep: estimate_tg
+reads the tan-delta peak and returns the peak temperature with the edge
+warning for it (or None).
 
     python -m unittest tests.trive.test_peak_estimates
 """
@@ -14,7 +14,7 @@ import numpy as np
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
-from app.trive import estimate_tc, estimate_tg, peak_edge_warning
+from app.trive import estimate_tg, peak_edge_warning
 
 T = np.arange(0.0, 81.0, 2.0)  # 0..80 C in 2 C steps
 STOR = 1.0e9 - T * 1.0e6
@@ -90,52 +90,6 @@ class TestEstimateTg(unittest.TestCase):
             T.tolist(), STOR.tolist(), _loss_bump(40.0).tolist())
         self.assertEqual(Tg, 40.0)
         self.assertIsInstance(Tg, float)
-        self.assertIsNone(warning)
-
-
-class TestEstimateTc(unittest.TestCase):
-    def test_interior_loss_peak_returns_its_temperature_and_no_warning(self):
-        """An interior E-loss peak gives its temperature, as a float, and
-        no warning."""
-        TC, warning = estimate_tc(T, _loss_bump(40.0))
-        self.assertEqual(TC, 40.0)
-        self.assertIsInstance(TC, float)
-        self.assertIsNone(warning)
-
-    def test_reads_the_loss_peak_not_the_tan_delta_peak(self):
-        """Tc is the E-loss peak, even where tan delta peaks elsewhere."""
-        _, loss = _split_peaks()
-        TC, warning = estimate_tc(T, loss)
-        self.assertEqual(TC, 30.0)
-        self.assertIsNone(warning)
-
-    def test_prefers_an_interior_peak_over_a_higher_hot_edge_rise(self):
-        """An E-loss rise to the hot edge that tops the interior peak is not
-        a peak; the interior peak is returned."""
-        loss = 1.0e7 + _hot_edge_rise(4.0e7, 30.0, 2.0e8)
-        TC, _ = estimate_tc(T, loss)
-        self.assertEqual(TC, 30.0)
-
-    def test_peak_near_an_edge_returns_the_edge_warning(self):
-        """A peak within 5 C of either edge carries peak_edge_warning's
-        message for label 'Tc'."""
-        for bump_T in (2.0, 78.0):
-            with self.subTest(bump_T=bump_T):
-                TC, warning = estimate_tc(T, _loss_bump(bump_T))
-                self.assertEqual(TC, bump_T)
-                self.assertIsNotNone(warning)
-                self.assertEqual(warning, peak_edge_warning(bump_T, T, 'Tc'))
-
-    def test_no_peak_raises_value_error(self):
-        """A monotonic E-loss has no peak to estimate from."""
-        with self.assertRaises(ValueError):
-            estimate_tc(T, 1.0e7 + T * 1.0e5)
-
-    def test_accepts_plain_lists(self):
-        """Lists work as well as arrays."""
-        TC, warning = estimate_tc(T.tolist(), _loss_bump(40.0).tolist())
-        self.assertEqual(TC, 40.0)
-        self.assertIsInstance(TC, float)
         self.assertIsNone(warning)
 
 

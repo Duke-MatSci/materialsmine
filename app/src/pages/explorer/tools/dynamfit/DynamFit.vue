@@ -143,7 +143,6 @@ const confirmChangeFile = async (): Promise<void> => {
   store.commit('explorer/resetDynamfit');
   store.commit('explorer/resetDynamfitData');
   store.commit('explorer/setDynamfitManualFile', '');
-  store.commit('explorer/resetDynamfitShiftCoefficients');
   store.commit('explorer/setDynamfitSourceType', '');
 };
 </script>

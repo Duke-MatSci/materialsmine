@@ -241,9 +241,9 @@ class TestUploadInit(unittest.TestCase):
     def test_shift_error_column_with_zero_is_accepted(self):
         # update_line_chart rejects non-positive error columns on DATA files,
         # but that check must not migrate into upload_init: the shift domain's
-        # Error column is never consumed (tts_temperature_to_frequency_V2 and
-        # fit_wlf_coefficients read only Temperature and a_T), so validating it
-        # here would reject shift files that work today.
+        # Error column is never consumed (tts_temperature_to_frequency_V2
+        # reads only Temperature and a_T), so validating it here would reject
+        # shift files that work today.
         name = self._write(
             'shift3zero.csv',
             "Temperature,a_T,Error\n0,0.5,0\n25,1.0,0.1\n",

@@ -423,6 +423,12 @@
       max-width: 100%;
     }
 
+    &--tab {
+      position: static !important;
+      margin-bottom: 0.8rem;
+      max-width: 100%;
+    }
+
     b {
       font-weight: 900;
     }

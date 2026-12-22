@@ -149,11 +149,14 @@ export default {
       );
     }
   },
+  // Resolves to whether this request's results reached the store. `retry` is
+  // what the error message's Retry button runs; it stays out of the request.
   async fetchDynamfitData(
     { commit, dispatch, rootGetters, state }: Context,
     payload: any
-  ): Promise<void> {
-    if (!payload.file_name) return;
+  ): Promise<boolean> {
+    const { retry, ...fields } = payload;
+    if (!fields.file_name) return false;
 
     // Reset bumps this counter. A fit that was already in flight when the user
     // hit Reset must not repopulate the charts, nor raise a "file not found"
@@ -168,7 +171,7 @@ export default {
           'Content-Type': 'application/json',
           Authorization: 'Bearer ' + token,
         },
-        body: JSON.stringify({ ...payload }),
+        body: JSON.stringify(fields),
         method: 'POST',
       });
 
@@ -196,10 +199,11 @@ export default {
         };
         dispatch('contact/contactUs', data, { root: true });
       }
-      if (gen !== state.dynamfitResetCount) return;
+      if (gen !== state.dynamfitResetCount) return false;
       commit('setDynamfitData', data);
-      // Server-side cautions that don't fail the request — today, estimated
-      // Tg/TL peaks sitting suspiciously close to the data's temperature edge.
+      // Server-side cautions that don't fail the request — today, an estimated
+      // Tg sitting suspiciously close to the data's temperature edge, or rows
+      // a shift transform dropped.
       const warnings: string[] = Array.isArray(data?.warnings) ? data.warnings : [];
       if (warnings.length) {
         commit(
@@ -208,63 +212,22 @@ export default {
           { root: true }
         );
       }
+      return true;
     } catch (err: any) {
-      if (gen !== state.dynamfitResetCount) return;
+      if (gen !== state.dynamfitResetCount) return false;
       // An expired session already put up its own prompt, with a Log in button
       // that a second snackbar would only overwrite — and retrying with the
       // dead token would just fail again.
-      if (err?.cause === 401) return;
+      if (err?.cause === 401) return false;
       const snackbar: any = { message: err.message, type: 'error' };
       if (err?.cause === 400) {
         snackbar.duration = 3000;
       } else {
-        snackbar.action = () => dispatch('fetchDynamfitData', payload);
+        snackbar.action = retry ?? (() => dispatch('fetchDynamfitData', payload));
       }
       commit('setSnackbar', snackbar, { root: true });
+      return false;
     }
-  },
-
-  async fetchFitShiftData(
-    { commit, rootGetters }: Context,
-    payload: {
-      shift_file_name: string;
-      transform_method: 'WLF' | 'hybrid';
-      Tg?: number | null;
-      C1?: number | null;
-      C2?: number | null;
-      Ea?: number | null;
-      TC?: number | null;
-    }
-  ): Promise<Record<string, any>> {
-    const url = '/api/mn/fit-shift';
-    const token = rootGetters['auth/token'];
-    const req = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + token,
-      },
-      body: JSON.stringify(payload),
-      method: 'POST',
-    });
-
-    const response = await req.json();
-    if (!req.ok) {
-      throw new Error(response?.message ?? 'Failed to fit shift coefficients');
-    }
-
-    commit('setDynamfitShiftCoefficients', {
-      C1: response.C1 ?? null,
-      C2: response.C2 ?? null,
-      Tg: response.Tg ?? null,
-      Ea: response.Ea ?? null,
-      TC: response.TC ?? null,
-      a_T_ref: response.a_T_ref ?? null,
-      chi2_reduced: response.chi2_reduced ?? null,
-      model: response.transform_method ?? null,
-    });
-
-    return response;
   },
 
   async duplicateXml(
