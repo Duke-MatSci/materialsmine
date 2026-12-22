@@ -836,13 +836,16 @@ class TestTtsFrequencyToTemperatureV2ShiftTableRange(unittest.TestCase):
     def test_no_point_inside_the_a_T_range_raises_naming_the_usual_causes(
             self):
         """Every point beyond the table's a_T range is a ValueError naming
-        a different reference temperature and frequencies in Hz."""
+        a different reference temperature, frequencies in Hz and the frequency
+        the view is drawn at."""
         with self.assertRaises(ValueError) as ctx:
             tts_frequency_to_temperature_V2(
-                self._master([1e5, 1e6]), 'manual', shiftData=self.TABLE)
+                self._master([1e5, 1e6]), 'manual', shiftData=self.TABLE,
+                omega_ref=2.5)
         message = str(ctx.exception)
         self.assertIn('reference', message.lower())
         self.assertIn('Hz', message)
+        self.assertIn('"Temperature view at" frequency, 2.5 rad/s', message)
 
     def test_bundled_master_curves_keep_the_points_their_tables_reach(self):
         """Each bundled master curve against its own table keeps the points

@@ -283,10 +283,10 @@ def _freq_to_temp_via_shift_table(freq_sweep_data: pd.DataFrame, shiftData,
     inside = (log_omega >= log_a[0]) & (log_omega <= log_a[-1])
     if not np.any(inside):
         raise ValueError(
-            "no master-curve point lies within the table's a_T range; the "
-            "table may refer to a reference temperature other than the "
-            "master curve's, or the frequencies may be in Hz rather than "
-            "rad/s"
+            "no master-curve point lies within the table's a_T range; check "
+            "that both have the same reference temperature, that the "
+            "frequencies are in rad/s and not Hz, and the "
+            f'"Temperature view at" frequency, {omega_ref:g} rad/s'
         )
     shifted_T = np.interp(log_omega[inside], log_a, T)
 
