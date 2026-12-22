@@ -21,7 +21,7 @@ from .fit import smooth_prony_fit
 from .reduction import (
     _fit_grid_gauss_newton_terms, prony_rank_limit, prony_resolution)
 from .tts import (SHIFT_TABLE_EDGE_TOLERANCE,
-                  VIS_REF_FREQUENCY, shift_table_curve, shift_table_shift,
+                  shift_table_curve, shift_table_shift,
                   tts_frequency_to_temperature_V2,
                   tts_temperature_to_frequency_V2)
 from .figures import (
@@ -58,6 +58,7 @@ _MAX_GAUSS_NEWTON_CORRECTION = 1.5
 # useDynamfitDefaults and are checked by tests/trive/test_frontend_defaults.py.
 SMOOTHNESS_DEFAULT = 0.3
 RELATIVE_ERROR_DEFAULT = 0.01  # a fraction (1%)
+SWEEP_FREQUENCY_DEFAULT = 6.2832  # rad/s (1 Hz)
 
 
 class _ChartResult(tuple):
@@ -77,7 +78,8 @@ class _ChartResult(tuple):
 def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, domain,
                       Tg=None, shift_model=None, shiftData=None,
                       relative_error=RELATIVE_ERROR_DEFAULT, error_scale=1.0,
-                      shift_reference=None):
+                      shift_reference=None,
+                      sweep_frequency=SWEEP_FREQUENCY_DEFAULT):
     """
     Update the Tri-VE figures and Prony coefficient table for an uploaded dataset.
 
@@ -116,6 +118,11 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
             case for a BT transform, where supplying shiftData instead
             would make the transform apply the table. Ignored when shiftData
             is present (shiftData already supplies the markers).
+        sweep_frequency (float): The measurement frequency of the transform,
+            in rad/s: a temperature sweep is shifted to a_T times it, unless
+            uploadData has its own 'Frequency' column, and a master curve's
+            temperature view is drawn at it. Defaults to
+            SWEEP_FREQUENCY_DEFAULT (1 Hz).
 
     Returns:
         fig1 (plotly.graph_objects.Figure): The line chart.
@@ -231,6 +238,7 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
         else:
             temp_sweep_data = tts_frequency_to_temperature_V2(
                 freq_sweep_data, shift_model, shiftData=shiftData,
+                omega_ref=sweep_frequency,
             )
             plot_temp, temp_decimation = _decimate_for_plot(temp_sweep_data)
             fig4, fig41 = _build_temperature_figures(plot_temp)
@@ -241,7 +249,8 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
                 "temperature view inverted from the uploaded shift factors "
                 "(visualization only — the fit uses the frequency data)"
             ))
-            view_drop = _view_drop(freq_sweep_data, shiftData)
+            view_drop = _view_drop(freq_sweep_data, shiftData,
+                                   sweep_frequency)
             if view_drop:
                 _stamp_notice((fig4, fig41), view_drop['notice'])
                 warnings.append(view_drop['warning'])
@@ -267,6 +276,10 @@ def update_line_chart(uploadData, number_of_prony, smoothness, fit_settings, dom
                 shift_fig, shift_records, None, [],
             ), None)
 
+        # The transform and the drop reports below all read the measurement
+        # frequency from this column.
+        if 'Frequency' not in temp_sweep_data.columns:
+            temp_sweep_data = temp_sweep_data.assign(Frequency=sweep_frequency)
         freq_sweep_data = tts_temperature_to_frequency_V2(
             temp_sweep_data, shift_model,
             Tg=Tg, shiftData=shiftData,
@@ -421,8 +434,7 @@ def _bt_drop(temp_sweep_data, Tg):
     The points are (temperatures, a_T) at each distinct kept temperature,
     ascending. The drop is a dict shaped as _drop_report's, whose cutoffs are
     the last kept temperature on each side rows were dropped, and the master
-    curve frequency of that row: its source frequency (1.0 without a
-    Frequency column) times its a_T.
+    curve frequency of that row: its Frequency times its a_T.
     """
     df = temp_sweep_data.sort_values('Temperature')
     T = df['Temperature'].to_numpy(dtype=float)
@@ -472,12 +484,11 @@ def _last_kept_cutoffs(df, keep, a_T):
     """
     The cutoffs of a drop from the sweep df (sorted by Temperature) at the
     last kept row on each side rows were dropped, as three lists: the row's
-    temperature, its master-curve frequency (its source frequency, 1.0
-    without a Frequency column, times its a_T) and the phrase naming it.
+    temperature, its master-curve frequency (its Frequency times its a_T)
+    and the phrase naming it.
     """
     T = df['Temperature'].to_numpy(dtype=float)
-    omega = (df['Frequency'].to_numpy(dtype=float)
-             if 'Frequency' in df.columns else np.ones(len(T)))
+    omega = df['Frequency'].to_numpy(dtype=float)
     kept = np.flatnonzero(keep)
     temperatures, frequencies, phrases = [], [], []
     for side, row, dropped in (
@@ -490,15 +501,15 @@ def _last_kept_cutoffs(df, keep, a_T):
     return temperatures, frequencies, phrases
 
 
-def _view_drop(freq_sweep_data, shiftData):
+def _view_drop(freq_sweep_data, shiftData, sweep_frequency):
     """
     The master-curve points the temperature view left out for lying beyond
-    the shift-factor file's a_T range at VIS_REF_FREQUENCY, as a dict with
+    the shift-factor file's a_T range at sweep_frequency, as a dict with
     the user-facing 'warning' and the figure 'notice', or None if none.
     """
     _, log_a = shift_table_curve(shiftData)
     log_omega = np.log10(freq_sweep_data['Frequency'].to_numpy(dtype=float)
-                         / VIS_REF_FREQUENCY)
+                         / sweep_frequency)
     counts = (('low', int(np.count_nonzero(log_omega < log_a.min()))),
               ('high', int(np.count_nonzero(log_omega > log_a.max()))))
     n_dropped = sum(n for _, n in counts)

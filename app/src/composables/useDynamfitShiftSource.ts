@@ -3,6 +3,8 @@
 // blank result tab shows. No Vue imports,
 // so they run under jest's node environment.
 
+import { SWEEP_FREQUENCY_DEFAULT } from './useDynamfitDefaults';
+
 export type ShiftDomain = 'temperature' | 'frequency';
 export type ShiftSource = 'BT' | 'manual';
 
@@ -12,6 +14,8 @@ export interface ShiftSourceInputs {
   reference?: string | number | null;
   referenceEstimated: boolean;
   shiftFile?: string | null;
+  // In rad/s; '' is an emptied box and stands for the default.
+  sweepFrequency: number | '';
 }
 
 export interface ShiftTransformFields {
@@ -21,6 +25,7 @@ export interface ShiftTransformFields {
   Tg_estimate?: true;
   shift_file_name?: string;
   shift_reference_file?: string;
+  sweep_frequency?: number;
 }
 
 // Booij–Thoone reads a temperature sweep's own moduli, so a master curve can
@@ -58,11 +63,20 @@ export function buildShiftTransformFields (
 ): ShiftTransformFields {
   const source = shiftSourceForDomain(inputs.source, inputs.domain);
   const shiftFile = inputs.shiftFile || '';
+  const sweepFrequency =
+    inputs.sweepFrequency === '' ? SWEEP_FREQUENCY_DEFAULT : inputs.sweepFrequency;
   if (source === 'manual') {
     if (!shiftFile) return { transform_method: 'none' };
-    return { transform_method: 'manual', shift_file_name: shiftFile };
+    return {
+      transform_method: 'manual',
+      sweep_frequency: sweepFrequency,
+      shift_file_name: shiftFile,
+    };
   }
-  const fields: ShiftTransformFields = { transform_method: 'BT' };
+  const fields: ShiftTransformFields = {
+    transform_method: 'BT',
+    sweep_frequency: sweepFrequency,
+  };
   if (inputs.referenceEstimated) {
     fields.Tg_estimate = true;
   } else {

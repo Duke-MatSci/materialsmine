@@ -39,8 +39,8 @@ bottom-up:
                  shift-factor figure, and the coefficient table
     chart        update_line_chart — the whole pipeline, called by the route;
                  its grid-suggestion comment sets out that rule in full; and
-                 the smoothness and relative-error defaults, which mirror the
-                 frontend's
+                 the smoothness, relative-error and measurement-frequency
+                 defaults, which mirror the frontend's
 
 Public names are re-exported below. Private helpers (anything underscored) stay
 in their own modules: import them from there, and note that monkeypatching one
@@ -67,6 +67,7 @@ from .chart import (  # noqa: E402
     EXPECTED_DOMAIN_COLUMNS,
     RELATIVE_ERROR_DEFAULT,
     SMOOTHNESS_DEFAULT,
+    SWEEP_FREQUENCY_DEFAULT,
     update_line_chart,
 )
 from .fit import smooth_prony_fit  # noqa: E402
@@ -101,6 +102,7 @@ __all__ = [
     'PRONY_TERMS_PER_DECADE',
     'RELATIVE_ERROR_DEFAULT',
     'SMOOTHNESS_DEFAULT',
+    'SWEEP_FREQUENCY_DEFAULT',
     'VIS_REF_FREQUENCY',
     'argmax_peak',
     'booij_thoone_log10_shift',

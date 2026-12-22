@@ -1,12 +1,14 @@
 import os
 import json
+import math
 import datetime
 
 from flask import request, Blueprint, jsonify,  Response
 
 from app.trive import (
     update_line_chart, estimate_tg,
-    SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT, BT_FREQUENCY_DOMAIN_MESSAGE,
+    SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT, SWEEP_FREQUENCY_DEFAULT,
+    BT_FREQUENCY_DOMAIN_MESSAGE,
 )
 from app.trive.figures import SHOWN_COLUMN
 from app.utils.util import token_required, upload_init, request_logger, log_errors
@@ -96,6 +98,12 @@ def extract_data_from_file(request_id):
         # an upload correct even though the client only learns whether error
         # columns exist from that fit's response.
         error_scale = as_float(data.get('error_scale', 1.0), 'error_scale')
+        # The ω-T transform's measurement frequency in rad/s: the one a sweep
+        # was measured at, or the one a master curve's temperature view is
+        # drawn at.
+        sweep_frequency = as_float(
+            data.get('sweep_frequency', SWEEP_FREQUENCY_DEFAULT),
+            'The measurement frequency')
         # Default to 'none', not a real model: an absent transform_method means
         # the caller did not ask for a ω-T transformation.
         shift_model = data.get('transform_method') or 'none'
@@ -146,6 +154,9 @@ def extract_data_from_file(request_id):
         # negative would flip the weighted residuals.
         if error_scale <= 0:
             return jsonify({'message': 'The error scale must be positive'}), 400
+
+        if not (math.isfinite(sweep_frequency) and sweep_frequency > 0):
+            return jsonify({'message': 'The measurement frequency must be positive'}), 400
 
         if fit_settings not in [True, False]:
             return jsonify({'message': 'The fit settings must be either True or False'}), 400
@@ -231,7 +242,8 @@ def extract_data_from_file(request_id):
                                    error_scale=error_scale,
                                    shift_reference=shift_reference,
                                    Tg=Tg, shift_model=shift_model,
-                                   shiftData=shiftData)
+                                   shiftData=shiftData,
+                                   sweep_frequency=sweep_frequency)
 
         # Unpacking values into a dictionary
         chart_data = {

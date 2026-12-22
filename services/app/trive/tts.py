@@ -16,10 +16,9 @@ from scipy.interpolate import interp1d
 from .booij_thoone import booij_thoone_log10_shift, booij_thoone_window
 
 
-# Reference frequency for the frequency-domain visualization's temperature
-# view; arbitrary but stable so the temperature axis stays
-# comparable across uploads. In the upload's own frequency units, which are
-# not inspected and are taken as rad/s.
+# Default reference frequency of the temperature view, where a_T is the
+# master-curve frequency itself. In the upload's own frequency units, which are
+# not inspected and are taken as rad/s. update_line_chart passes its own.
 VIS_REF_FREQUENCY = 1.0
 
 # Sweep rows up to this many °C past a shift-factor file's temperature range

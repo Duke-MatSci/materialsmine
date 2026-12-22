@@ -546,6 +546,38 @@
             </div>
           </template>
 
+          <!-- The frequency a sweep was measured at, or the one a master
+               curve's temperature view is drawn at. -->
+          <div class="u_display-flex u--layout-flex-column grid_gap-smaller utility-margin-top">
+            <label for="sweepFrequencyC" class="md-body-2">
+              {{
+                isFrequencyDomain
+                  ? 'Temperature view at (rad/s)'
+                  : 'Measurement frequency (rad/s)'
+              }}
+              <HelpPopover label="Measurement frequency">
+                <template v-if="isFrequencyDomain">
+                  The angular frequency the temperature view is drawn at. It does not change
+                  the fit.
+                </template>
+                <template v-else>
+                  The angular frequency your temperature sweep was measured at. Every shifted
+                  frequency is a<sub>T</sub> times this value.
+                </template>
+                1 Hz is 6.2832 rad/s: multiply a frequency in Hz by 2π.
+              </HelpPopover>
+            </label>
+            <input
+              v-model.number="sweepFrequency"
+              class="form__input form__input--flat"
+              type="number"
+              name="sweepFrequency"
+              id="sweepFrequencyC"
+              min="0"
+              step="any"
+            />
+          </div>
+
           <!-- The section's own apply button: every widget above is inert
                until it is hit, so it lives with them rather than carrying a
                bespoke visibility state at the panel's foot. -->
@@ -590,6 +622,7 @@ import {
   SMOOTHNESS_MAX,
   SMOOTHNESS_MIN,
   SMOOTHNESS_STEP,
+  SWEEP_FREQUENCY_DEFAULT,
   displayedPronyTerms,
   effectivePronyMax,
   pronyRequestFields,
@@ -670,6 +703,7 @@ const relativeError = ref<Blankable>(percentToFraction(RELATIVE_ERROR_DEFAULT_PE
 // whichever matches the upload's shape, so neither mode can corrupt the
 // other — see the error_scale comment in services routes.py.
 const errorScale = ref<Blankable>(ERROR_SCALE_DEFAULT);
+const sweepFrequency = ref<Blankable>(SWEEP_FREQUENCY_DEFAULT);
 
 /** The value a blank box stands for; what actually travels to the server. */
 const orDefault = (v: Blankable, fallback: number): number =>
@@ -885,6 +919,7 @@ const resetAll = async (): Promise<void> => {
   skipTtspWatchers.value = false;
   referenceTemperature.value = null;
   referenceEstimated.value = false;
+  sweepFrequency.value = SWEEP_FREQUENCY_DEFAULT;
   store.commit('explorer/setDynamfitSourceType', '');
   // Start state: the four source buttons, per the panel's default.
   cDataSourceOpen.value = true;
@@ -914,9 +949,9 @@ const applyDefaultPronyTerms = (fileText: string): void => {
 };
 
 // Clear everything inside the ω-T segment — source, reference temperature,
-// estimate flag, shift file — without touching the checkbox
+// estimate flag, measurement frequency, shift file — without touching the checkbox
 // itself. skipTtspWatchers marks the writes as programmatic, keeping the
-// ω-T checkbox, reference-temperature and estimate watchers from arming the
+// ω-T checkbox, reference-temperature, estimate and frequency watchers from arming the
 // Update link or refitting over a reset.
 const resetTtspSegment = (): void => {
   ttspClearings++;
@@ -924,6 +959,7 @@ const resetTtspSegment = (): void => {
   transformMethod.value = '';
   referenceTemperature.value = null;
   referenceEstimated.value = false;
+  sweepFrequency.value = SWEEP_FREQUENCY_DEFAULT;
   cTtspApplied.value = false;
   cShiftSourceOpen.value = true;
   store.commit('explorer/setDynamfitManualFile', '');
@@ -1084,6 +1120,7 @@ const updateChart = async (fromUpdate = false): Promise<void> => {
         reference: referenceTemperature.value,
         referenceEstimated: referenceEstimated.value,
         shiftFile: mFile.value,
+        sweepFrequency: sweepFrequency.value,
       })
     );
   }
@@ -1373,6 +1410,12 @@ watch(referenceEstimated, (cv, ov) => {
 
 watch(referenceTemperature, (v) => {
   if (v !== null && v !== '') referenceEstimated.value = false;
+  if (resetting.value || skipTtspWatchers.value) return;
+  if (!ttsp.value) return;
+  updateBtn.value = true;
+});
+
+watch(sweepFrequency, () => {
   if (resetting.value || skipTtspWatchers.value) return;
   if (!ttsp.value) return;
   updateBtn.value = true;
