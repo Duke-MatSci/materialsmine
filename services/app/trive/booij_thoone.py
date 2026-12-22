@@ -40,8 +40,8 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
     log10|E*| and the loss angle are averaged over its rows. With
     rubber_correction, |E*| is divided by absolute temperature on every row,
     since rubber elasticity makes it proportional to T in kelvin. The steps
-    are summed from the coldest temperature
-    and the value at T_ref, interpolated linearly, is subtracted.
+    are summed from the coldest temperature and the value at T_ref,
+    interpolated linearly, is subtracted.
 
     Parameters:
         T: temperatures in C, one per row.

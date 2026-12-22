@@ -72,7 +72,7 @@
         <p>
           Measured against the shift factors of the five bundled temperature sweeps (both referred
           to the tan δ peak), Booij–Thoone's RMS error in log<sub>10</sub> a<sub>T</sub> is about
-          0.3–0.5 decades where tan δ &gt; 0.1, through the transition, and 1–2.5 decades on the
+          0.1–0.6 decades where tan δ &gt; 0.1, through the transition, and 0.4–1.9 decades on the
           glassy side, which matters less to the master curve because the moduli are nearly flat
           there.
         </p>
