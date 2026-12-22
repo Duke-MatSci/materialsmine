@@ -491,20 +491,21 @@
           </div>
 
           <!-- Booij–Thoone's one setting: where a_T = 1. -->
-          <div v-if="isBT" class="u--layout-flex u--layout-flex-justify-sb">
-            <md-field class="dynamfit-field--half">
-              <label>T<sub>ref</sub> (°C)</label>
-              <md-input
+          <div v-if="isBT" class="u_display-flex u--layout-flex-column grid_gap-smaller">
+            <label for="referenceTemperatureC" class="md-body-2">Reference Temperature (°C)</label>
+            <div class="u--layout-flex u--layout-flex-justify-sb u_centralize_items">
+              <input
                 v-model="referenceTemperature"
                 :disabled="referenceEstimated"
-              ></md-input>
-            </md-field>
-            <md-checkbox
-              v-model="referenceEstimated"
-              class="u--layout-flex viz-u-mgup-sm viz-u-mgbottom-sm u_centralize_items"
-            >
-              Use tan δ peak
-            </md-checkbox>
+                class="form__input form__input--flat form__input--half"
+                type="text"
+                name="referenceTemperature"
+                id="referenceTemperatureC"
+              />
+              <md-checkbox v-model="referenceEstimated" class="u_margin-none">
+                Use tan δ peak
+              </md-checkbox>
+            </div>
           </div>
 
           <!-- Shift-factor file: its name, then the upload box -->
@@ -553,9 +554,9 @@
               {{
                 isFrequencyDomain
                   ? 'Temperature view at (rad/s)'
-                  : 'Measurement frequency (rad/s)'
+                  : 'Measurement Frequency (rad/s)'
               }}
-              <HelpPopover label="Measurement frequency">
+              <HelpPopover label="Measurement Frequency">
                 <template v-if="isFrequencyDomain">
                   The angular frequency the temperature view is drawn at. It does not change
                   the fit.
@@ -568,7 +569,7 @@
             </label>
             <input
               v-model.number="sweepFrequency"
-              class="form__input form__input--flat"
+              class="form__input form__input--flat form__input--half"
               type="number"
               name="sweepFrequency"
               id="sweepFrequencyC"

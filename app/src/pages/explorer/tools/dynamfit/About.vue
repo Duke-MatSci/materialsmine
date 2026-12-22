@@ -54,7 +54,7 @@
         </p>
         <p>
           The reference temperature T<sub>ref</sub> is where a<sub>T</sub> = 1. Booij–Thoone uses
-          the tan δ peak as T<sub>ref</sub> unless you type one in the T<sub>ref</sub> box; ticking
+          the tan δ peak as T<sub>ref</sub> unless you type one in the <em>Reference Temperature</em> box; ticking
           <em>Use tan δ peak</em> asks for the peak outright. Rows where tan δ falls below 0.005
           are left out, with a notice, because there the shift factors are too sensitive to noise. With a shift-factor file,
           sweep rows more than 1 °C beyond the file's temperatures are left out, with a notice;
@@ -178,7 +178,7 @@
           frequency in rad/s: the values are used as given, so a file in Hz yields relaxation
           times, and a G(t) time axis, 2π times too long. Multiply by 2π before uploading if
           your instrument reports Hz. A temperature sweep is treated as measured at the
-          <em>Measurement frequency</em> set under Shift Factors, 6.2832 rad/s (1 Hz) by default. For a
+          <em>Measurement Frequency</em> set under Shift Factors, 6.2832 rad/s (1 Hz) by default. For a
           master curve the same box is labelled <em>Temperature view at</em> and sets the frequency its
           temperature view is drawn at. The
           moduli are passed through unchanged: plots and tables label them G and Pa, but they
