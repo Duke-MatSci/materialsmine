@@ -15,7 +15,7 @@ sys.path.append(
 
 from app.trive import (
     PRONY_TERMS_MAX, PRONY_TERMS_MIN, PRONY_TERMS_PER_DECADE,
-    RELATIVE_ERROR_DEFAULT, SMOOTHNESS_DEFAULT,
+    RELATIVE_ERROR_DEFAULT, SMOOTHNESS_DEFAULT, SWEEP_FREQUENCY_DEFAULT,
 )
 
 from ._paths import FRONTEND_DEFAULTS_TS
@@ -40,9 +40,11 @@ class TestFrontendDefaults(unittest.TestCase):
         return self.ts[name]
 
     def test_python_defaults_match_the_frontend(self):
-        """Smoothness and the grid-size constants are equal on both sides."""
+        """Smoothness, the measurement frequency and the grid-size constants
+        are equal on both sides."""
         for name, value in (
             ('SMOOTHNESS_DEFAULT', SMOOTHNESS_DEFAULT),
+            ('SWEEP_FREQUENCY_DEFAULT', SWEEP_FREQUENCY_DEFAULT),
             ('PRONY_TERMS_PER_DECADE', PRONY_TERMS_PER_DECADE),
             ('PRONY_TERMS_MIN', PRONY_TERMS_MIN),
             ('PRONY_TERMS_MAX', PRONY_TERMS_MAX),

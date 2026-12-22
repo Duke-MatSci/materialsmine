@@ -498,23 +498,28 @@ class TestExtractRoute(unittest.TestCase):
 
     def test_frequency_manual_temp_view_follows_the_shift_file(self):
         """The temperature view's points sit at the temperatures the shift
-        file inverts the master curve's frequencies to."""
-        response = json.loads(self._post(self._freq_body(
-            transform_method='manual', shift_file_name=self._SHIFT_FILE,
-        )).data)['response']
+        file inverts the master curve's frequencies to at sweep_frequency,
+        6.2832 rad/s when it is not sent."""
         upload = upload_init(self._FREQ_FILE, 'frequency')
         master = pd.DataFrame({'Frequency': upload['Frequency'],
                                "E'": upload['E Storage'],
                                "E''": upload['E Loss']})
-        expected = tts_frequency_to_temperature_V2(
-            master, 'manual',
-            shiftData=upload_init(self._SHIFT_FILE, 'shift'))
-        (trace,) = [t for t in response['complex-temp-chart']['data']
-                    if t.get('name') == 'Experiment'
-                    and (t.get('xaxis') or 'x') == 'x']
-        np.testing.assert_allclose(
-            np.unique(trace_x(trace)),
-            np.unique(expected['Temperature'].to_numpy()), rtol=1e-9)
+        for sent, omega_ref in (({}, 6.2832),
+                                ({'sweep_frequency': 20.0}, 20.0)):
+            with self.subTest(**sent):
+                response = json.loads(self._post(self._freq_body(
+                    transform_method='manual',
+                    shift_file_name=self._SHIFT_FILE, **sent,
+                )).data)['response']
+                expected = tts_frequency_to_temperature_V2(
+                    master, 'manual', omega_ref=omega_ref,
+                    shiftData=upload_init(self._SHIFT_FILE, 'shift'))
+                (trace,) = [t for t in response['complex-temp-chart']['data']
+                            if t.get('name') == 'Experiment'
+                            and (t.get('xaxis') or 'x') == 'x']
+                np.testing.assert_allclose(
+                    np.sort(trace_x(trace)),
+                    np.sort(expected['Temperature'].to_numpy()), rtol=1e-9)
 
     # ------------------------------------------------------------------
     # Transform is opt-in: no request → no temperature figures
@@ -930,6 +935,20 @@ class TestExtractRouteErrorColumns(unittest.TestCase):
                 self.assertIn('error scale must be positive',
                               json.loads(resp.data)['message'])
 
+    def test_sweep_frequency_not_a_positive_number_returns_400(self):
+        """Refused for a master curve with no transform asked for, too."""
+        name = self._write('plain.tsv', self._rows(3))
+        positive = 'The measurement frequency must be positive'
+        number = 'frequency must be a number'
+        for value, want in ((0, positive), (-6.2832, positive),
+                            (float('inf'), positive),
+                            (float('nan'), positive),
+                            ('', number), ('1 Hz', number)):
+            with self.subTest(sweep_frequency=value):
+                resp = self._post(self._body(name, sweep_frequency=value))
+                self.assertEqual(resp.status_code, 400, resp.data[:400])
+                self.assertIn(want, json.loads(resp.data)['message'])
+
     def test_negative_smoothness_returns_400(self):
         name = self._write('plain.tsv', self._rows(3))
         resp = self._post(self._body(name, smoothness=-0.1))
@@ -1321,6 +1340,31 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
                                    PEAKLESS_SLOPE * (T - 40.0),
                                    rtol=0, atol=1e-4)
 
+    def test_sweep_frequency_multiplies_a_T_in_the_master_curve(self):
+        """Each row's frequency is its a_T times sweep_frequency, 6.2832
+        rad/s when it is not sent; a_T itself and the grid size the server
+        picks do not depend on it."""
+        T = np.arange(0.0, 81.0, 2.0)
+        sizes = []
+        for sent, frequency in (({}, 6.2832),
+                                ({'sweep_frequency': 20.0}, 20.0)):
+            with self.subTest(**sent):
+                response = self._ok(self._post(
+                    self.PEAKLESS, Tg=40.0, number_of_prony=None, **sent))
+                sizes.append(response['number_of_prony'])
+                a_T = np.array([r['a_T'] for r in response['shift-table']])
+                np.testing.assert_allclose(np.log10(a_T),
+                                           PEAKLESS_SLOPE * (T - 40.0),
+                                           rtol=0, atol=1e-4)
+                (trace,) = [t for t in response['complex-chart']['data']
+                            if t.get('name') == 'Experiment'
+                            and (t.get('xaxis') or 'x') == 'x']
+                np.testing.assert_allclose(np.sort(trace_x(trace)),
+                                           np.sort(frequency * a_T),
+                                           rtol=1e-9)
+        # Three terms for each of the 8 decades a_T spans.
+        self.assertEqual(sizes, [24, 24])
+
     # The request fields a shift-coefficient fit once read; none is read now.
     RETIRED_FIELDS = {
         'C1': 5.0, 'C2': 10.0, 'Ea': 50.0, 'TC': 60.0,
@@ -1508,11 +1552,11 @@ class TestExtractRouteShiftTable(unittest.TestCase):
         Config.FILES_DIRECTORY = cls._orig_files_dir
         cls._tmpdir.cleanup()
 
-    def _post(self, file_name, shift_file_name, domain):
+    def _post(self, file_name, shift_file_name, domain, **overrides):
         body = {'file_name': file_name, 'domain': domain,
                 'number_of_prony': 10, 'smoothness': 0.1,
                 'transform_method': 'manual',
-                'shift_file_name': shift_file_name}
+                'shift_file_name': shift_file_name, **overrides}
         return self.client.post('/tri-ve/extract/', data=json.dumps(body),
                                 headers=self.headers)
 
@@ -1553,9 +1597,10 @@ class TestExtractRouteShiftTable(unittest.TestCase):
 
     def test_master_points_past_the_a_T_range_are_warned(self):
         """A 200 whose one warning names 5 of 45 points at the
-        low-frequency end; the temperature chart holds the other 40."""
+        low-frequency end at 1 rad/s; the temperature chart holds the other
+        40."""
         response = self._ok(self._post(self.MASTER, self.TABLE,
-                                       'frequency'))
+                                       'frequency', sweep_frequency=1.0))
         warnings = response['warnings']
         self.assertEqual(len(warnings), 1, warnings)
         for value in (self.N_LOW, self.N_POINTS):

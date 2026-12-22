@@ -290,15 +290,16 @@ class TestUpdateLineChartFrequency(unittest.TestCase):
             self.assertEqual(names, {'Experiment'})
 
     def test_temperature_view_draws_each_point_at_its_table_temperature(self):
-        """A point at frequency w is drawn where the table's log10 a_T is
-        log10 w, 6 - 0.12 (T + 20): its storage under G', its loss under
-        G'' and loss / storage under tan delta."""
+        """A point at frequency w is drawn where the table's log10 a_T,
+        6 - 0.12 (T + 20), is log10 (w / 6.2832), the default measurement
+        frequency: its storage under G', its loss under G'' and
+        loss / storage under tan delta."""
         result = update_line_chart(
             self.uploadData, number_of_prony=self.N, smoothness=0.1,
             fit_settings=True, domain='frequency',
             shift_model='manual', shiftData=_shift_table(),
         )
-        log_w = np.log10(self.uploadData['Frequency'])
+        log_w = np.log10(self.uploadData['Frequency'] / 6.2832)
         inside = np.abs(log_w) <= 6.0
         T = (6.0 - log_w[inside]) / 0.12 - 20.0
         storage = self.uploadData['E Storage'][inside]
@@ -664,7 +665,8 @@ class TestUpdateLineChartBooijThoone(unittest.TestCase):
     A temperature-domain 'BT' transform shifts the sweep by its own
     Booij-Thoone a_T, referred to Tg, fits the rows booij_thoone_window
     keeps, reports any rows it drops, and draws a_T as markers at the
-    sweep's kept temperatures.
+    sweep's kept temperatures. The sweep is measured at 1 rad/s unless a
+    test says otherwise.
     """
 
     DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
@@ -696,10 +698,11 @@ class TestUpdateLineChartBooijThoone(unittest.TestCase):
                            data['E Loss'])[0]
 
     @staticmethod
-    def _bt(data, Tg, **kw):
+    def _bt(data, Tg, sweep_frequency=1.0, **kw):
         return update_line_chart(
             data, number_of_prony=8, smoothness=0.1, fit_settings=True,
-            domain='temperature', shift_model='BT', Tg=Tg, **kw)
+            domain='temperature', shift_model='BT', Tg=Tg,
+            sweep_frequency=sweep_frequency, **kw)
 
     @classmethod
     def _main(cls):
@@ -834,6 +837,30 @@ class TestUpdateLineChartBooijThoone(unittest.TestCase):
         omega = source * self._edge_a_T()
         self._assert_lines(result[0], [omega], rtol=1e-6)
         self._assert_lines(result[2], [1.0 / omega], rtol=1e-6)
+
+    def test_sweep_frequency_scales_the_master_curve_and_not_a_T(self):
+        """Measured at 20 rad/s, each kept row and the cutoff line sit at
+        20 a_T and every tau_i is a twentieth of its value at 1 rad/s; a_T,
+        the g_i and the rows dropped do not change."""
+        at_1 = self._main()
+        at_20 = self._bt(self.dgeba, self.tg_peak, sweep_frequency=20.0)
+        _, a_T = self._expected(self.dgeba, self.tg_peak)
+        x, _ = panel_values(figure_json(at_20[0]), 'G Storage', 'Experiment')
+        np.testing.assert_allclose(np.sort(x), 20.0 * np.sort(a_T),
+                                   rtol=1e-9)
+        omega = 20.0 * self._edge_a_T()
+        self._assert_lines(at_20[0], [omega], rtol=1e-6)
+        self._assert_lines(at_20[2], [1.0 / omega], rtol=1e-6)
+        self.assertEqual(at_20[6][-1]['tau_i'], 'inf')
+        np.testing.assert_allclose(
+            [20.0 * r['tau_i'] for r in at_20[6][:-1]],
+            [r['tau_i'] for r in at_1[6][:-1]], rtol=1e-9)
+        np.testing.assert_allclose([r['g_i'] for r in at_20[6]],
+                                   [r['g_i'] for r in at_1[6]], rtol=1e-4)
+        self.assertEqual(at_20[8], at_1[8])
+        self.assertEqual(figure_json(at_20[7])['data'],
+                         figure_json(at_1[7])['data'])
+        self.assertEqual(at_20[10], at_1[10])
 
     def test_every_lined_figure_is_stamped_with_the_drop(self):
         """Each lined figure carries a caption naming the 4 rows dropped and
@@ -1011,7 +1038,8 @@ class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
     sweep rows more than 1 C past the table's temperature range are
     dropped, reported and marked at the last kept row on each side; in the
     frequency domain, master-curve points beyond its a_T range leave the
-    temperature view and are reported there.
+    temperature view and are reported there. The measurement frequency is
+    1 rad/s unless a test says otherwise.
     """
 
     PMMA_SWEEP = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
@@ -1044,10 +1072,10 @@ class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
             cls.verocyan_table = upload_init(cls.VEROCYAN_TABLE, 'shift')
 
     @staticmethod
-    def _run(data, domain, **kw):
+    def _run(data, domain, sweep_frequency=1.0, **kw):
         return update_line_chart(
             data, number_of_prony=8, smoothness=0.1, fit_settings=True,
-            domain=domain, **kw)
+            domain=domain, sweep_frequency=sweep_frequency, **kw)
 
     @classmethod
     def _cached(cls, key, data, domain, **kw):
@@ -1238,6 +1266,40 @@ class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
         self._assert_lines(result[0], [10.0], rtol=1e-6)
         self._assert_lines(result[2], [0.1], rtol=1e-6)
 
+    def test_a_sweep_viewed_back_at_its_frequency_has_its_own_temperatures(
+            self):
+        """Measured at 20 rad/s, the 15 rows the table reaches are shifted
+        to 20 a_T, with cutoff lines there, and that master curve viewed at
+        20 rad/s through the same table is the 15 rows again, none left
+        out."""
+        # The table's log10 a_T is 4 - 0.2 (T - 10) from 10 to 50 C.
+        kept = np.linspace(12.0, 47.0, 15)
+        T = np.concatenate([[0.0, 4.0], kept, [56.0]])
+        storage, loss = 10.0 ** (9.0 - T / 40.0), 10.0 ** (8.0 - T / 50.0)
+        table = {'Temperature': [10.0, 20.0, 50.0], 'a_T': [1e4, 1e2, 1e-4]}
+        shift = dict(shift_model='manual', shiftData=table,
+                     sweep_frequency=20.0)
+        shifted = self._run({'Temperature': T, 'E Storage': storage,
+                             'E Loss': loss}, 'temperature', **shift)
+        fig1 = figure_json(shifted[0])
+        w, master_storage = panel_values(fig1, 'G Storage', 'Experiment')
+        _, master_loss = panel_values(fig1, 'G Loss', 'Experiment')
+        want = 20.0 * 10.0 ** (4.0 - 0.2 * (kept - 10.0))
+        np.testing.assert_allclose(np.sort(w), want[::-1], rtol=1e-9)
+        self._assert_lines(shifted[0], [want[0], want[-1]], rtol=1e-6)
+        self._assert_lines(shifted[2], [1.0 / want[0], 1.0 / want[-1]],
+                           rtol=1e-6)
+        back = self._run({'Frequency': w, 'E Storage': master_storage,
+                          'E Loss': master_loss}, 'frequency', **shift)
+        self.assertEqual(back[10], [])
+        for panel, values in (("G'", storage[2:-1]), ("G''", loss[2:-1])):
+            with self.subTest(panel=panel):
+                x, y = panel_values(figure_json(back[4]), panel,
+                                    'Experiment')
+                order = np.argsort(x)
+                np.testing.assert_allclose(x[order], kept, rtol=0, atol=1e-6)
+                np.testing.assert_allclose(y[order], values, rtol=1e-9)
+
     # --- frequency domain: master-curve points past the table ---
 
     def test_points_past_the_a_T_range_leave_the_temperature_view(self):
@@ -1295,6 +1357,33 @@ class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
                 texts = notices(figure_json(result[index]))
                 self.assertTrue(any(states_count(t, 7, 25) for t in texts),
                                 texts)
+
+    def test_points_left_out_of_the_view_follow_the_sweep_frequency(self):
+        """Of 25 points from 1e-3 to 1e3 rad/s and a table reaching a_T
+        10^-2.2 to 10^2.4, the view at 10 rad/s leaves out the 8 lowest and
+        at 0.1 rad/s the 7 highest, and says so; the fit is that
+        of the bare master curve."""
+        table = {'Temperature': [0.0, 20.0, 40.0],
+                 'a_T': 10.0 ** np.array([2.4, 0.0, -2.2])}
+        w = 10.0 ** np.linspace(-3.0, 3.0, 25)
+        data = {'Frequency': w, 'E Storage': 1e6 + 1e9 * w**2 / (1 + w**2),
+                'E Loss': 1e9 * w / (1 + w**2)}
+        coefficients = self._run(data, 'frequency')[6]
+        for frequency, n, end, other in ((10.0, 8, 'low', 'high'),
+                                         (0.1, 7, 'high', 'low')):
+            with self.subTest(sweep_frequency=frequency):
+                result = self._run(data, 'frequency', shift_model='manual',
+                                   shiftData=table,
+                                   sweep_frequency=frequency)
+                self.assertEqual(result[6], coefficients)
+                self.assertEqual(len(self._experiment_x(result[4])), 25 - n)
+                (warning,) = result[10]
+                (notice,) = [t for t in notices(figure_json(result[4]))
+                             if 'left out' in t]
+                for text in (warning, notice):
+                    self.assertTrue(states_count(text, n, 25), text)
+                    self.assertIn(f'{n} at the {end}-frequency end', text)
+                    self.assertNotIn(f'{other}-frequency', text)
 
     def test_view_drop_is_noticed_on_the_temperature_figures_only(self):
         """fig4/fig41 gain a caption naming the 5 points; no figure gets a
@@ -2895,8 +2984,10 @@ class TestUpdateLineChartErrorColumns(unittest.TestCase):
                 shift_model='manual', shiftData=_shift_table(),
             )
         fit = spy.call_args.kwargs
-        # The table's log10 a_T is 6 - 0.12 (T + 20).
-        np.testing.assert_allclose(np.log10(fit['omega']), [-1.2, 0.6, 2.4])
+        # The table's log10 a_T is 6 - 0.12 (T + 20), shifted here from the
+        # default measurement frequency.
+        np.testing.assert_allclose(np.log10(fit['omega'] / 6.2832),
+                                   [-1.2, 0.6, 2.4])
         for key, want in (('E_stor', [300.0, 200.0, 100.0]),
                           ('E_loss', [30.0, 20.0, 10.0]),
                           ('E_stor_std', [15.0, 10.0, 5.0]),
@@ -2972,8 +3063,9 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
         from the upload's first row to its last."""
         fig1, fig11, _, _, fig4, fig41, _, _, _, _, _ = self.result
         frequency = self.uploadData['Frequency']
-        # Where _shift_table's log10 a_T, 6 - 0.12 (T + 20), is log10 w.
-        temperature = (6.0 - np.log10(frequency)) / 0.12 - 20.0
+        # Where _shift_table's log10 a_T, 6 - 0.12 (T + 20), is log10 of w
+        # over the default measurement frequency.
+        temperature = (6.0 - np.log10(frequency / 6.2832)) / 0.12 - 20.0
         for fig, every_x in ((fig1, frequency), (fig11, frequency),
                              (fig4, temperature), (fig41, temperature)):
             self._assert_thinned_across(fig, every_x)

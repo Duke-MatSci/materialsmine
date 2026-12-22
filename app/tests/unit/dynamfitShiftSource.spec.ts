@@ -54,15 +54,18 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     reference: '',
     referenceEstimated: false,
     shiftFile: '',
+    sweepFrequency: 10,
   };
 
   it('sends a typed reference temperature as a number in Tg', () => {
     expect(buildShiftTransformFields({ ...bt, reference: '120' })).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg: 120,
     });
     expect(buildShiftTransformFields({ ...bt, reference: '-15.5' })).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg: -15.5,
     });
   });
@@ -70,6 +73,7 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
   it('sends a typed 0 °C reference as Tg: 0', () => {
     expect(buildShiftTransformFields({ ...bt, reference: '0' })).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg: 0,
     });
   });
@@ -88,6 +92,7 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     for (const reference of notNumbers) {
       expect(buildShiftTransformFields({ ...bt, reference })).toEqual({
         transform_method: 'BT',
+        sweep_frequency: 10,
         Tg: reference,
       });
     }
@@ -96,7 +101,7 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
   it('sends text that is not a number without its surrounding spaces', () => {
     expect(
       buildShiftTransformFields({ ...bt, reference: '  120 °C ' })
-    ).toEqual({ transform_method: 'BT', Tg: '120 °C' });
+    ).toEqual({ transform_method: 'BT', sweep_frequency: 10, Tg: '120 °C' });
   });
 
   it('sends text that is not a number along with an uploaded shift file', () => {
@@ -105,6 +110,7 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
       buildShiftTransformFields({ ...bt, shiftFile, reference: '12o' })
     ).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg: '12o',
       shift_reference_file: shiftFile,
     });
@@ -115,7 +121,11 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     for (const reference of notNumbers) {
       expect(
         buildShiftTransformFields({ ...bt, reference, referenceEstimated: true })
-      ).toEqual({ transform_method: 'BT', Tg_estimate: true });
+      ).toEqual({
+        transform_method: 'BT',
+        sweep_frequency: 10,
+        Tg_estimate: true,
+      });
       expect(
         buildShiftTransformFields({
           ...bt,
@@ -123,7 +133,11 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
           reference,
           shiftFile,
         })
-      ).toEqual({ transform_method: 'manual', shift_file_name: shiftFile });
+      ).toEqual({
+        transform_method: 'manual',
+        sweep_frequency: 10,
+        shift_file_name: shiftFile,
+      });
     }
   });
 
@@ -132,6 +146,7 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     for (const reference of ['', '   ', null, undefined]) {
       expect(buildShiftTransformFields({ ...bt, reference })).toEqual({
         transform_method: 'BT',
+        sweep_frequency: 10,
       });
     }
   });
@@ -140,7 +155,11 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     for (const reference of ['', '120', '0', null]) {
       expect(
         buildShiftTransformFields({ ...bt, reference, referenceEstimated: true })
-      ).toEqual({ transform_method: 'BT', Tg_estimate: true });
+      ).toEqual({
+        transform_method: 'BT',
+        sweep_frequency: 10,
+        Tg_estimate: true,
+      });
     }
   });
 
@@ -148,17 +167,20 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
     const shiftFile = 'sweep_shiftfactors.tsv';
     expect(buildShiftTransformFields({ ...bt, shiftFile, reference: '120' })).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg: 120,
       shift_reference_file: shiftFile,
     });
     expect(buildShiftTransformFields({ ...bt, shiftFile })).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       shift_reference_file: shiftFile,
     });
     expect(
       buildShiftTransformFields({ ...bt, shiftFile, referenceEstimated: true })
     ).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg_estimate: true,
       shift_reference_file: shiftFile,
     });
@@ -168,7 +190,7 @@ describe('buildShiftTransformFields — Booij–Thoone', () => {
 describe('buildShiftTransformFields — shift-factor file', () => {
   const shiftFile = 'curve_shiftfactors.tsv';
 
-  it('sends only the method and the file name in either domain', () => {
+  it('sends only the method, the frequency and the file name in either domain', () => {
     for (const domain of ['temperature', 'frequency'] as const) {
       expect(
         buildShiftTransformFields({
@@ -177,8 +199,13 @@ describe('buildShiftTransformFields — shift-factor file', () => {
           reference: '',
           referenceEstimated: false,
           shiftFile,
+          sweepFrequency: 10,
         })
-      ).toEqual({ transform_method: 'manual', shift_file_name: shiftFile });
+      ).toEqual({
+        transform_method: 'manual',
+        sweep_frequency: 10,
+        shift_file_name: shiftFile,
+      });
     }
   });
 
@@ -192,8 +219,13 @@ describe('buildShiftTransformFields — shift-factor file', () => {
             reference: '120',
             referenceEstimated,
             shiftFile,
+            sweepFrequency: 10,
           })
-        ).toEqual({ transform_method: 'manual', shift_file_name: shiftFile });
+        ).toEqual({
+          transform_method: 'manual',
+          sweep_frequency: 10,
+          shift_file_name: shiftFile,
+        });
       }
     }
   });
@@ -204,13 +236,16 @@ describe('buildShiftTransformFields — shift-factor file', () => {
       reference: '120',
       referenceEstimated: false,
       shiftFile,
+      sweepFrequency: 10,
     };
     expect(buildShiftTransformFields({ ...inputs, source: 'manual' })).toEqual({
       transform_method: 'manual',
+      sweep_frequency: 10,
       shift_file_name: shiftFile,
     });
     expect(buildShiftTransformFields({ ...inputs, source: 'BT' })).toEqual({
       transform_method: 'BT',
+      sweep_frequency: 10,
       Tg: 120,
       shift_reference_file: shiftFile,
     });
@@ -226,9 +261,41 @@ describe('buildShiftTransformFields — shift-factor file', () => {
             reference: '120',
             referenceEstimated: false,
             shiftFile: noFile,
+            sweepFrequency: 10,
           })
         ).toEqual({ transform_method: 'none' });
       }
+    }
+  });
+});
+
+describe('buildShiftTransformFields — measurement frequency', () => {
+  const inputs = {
+    reference: '',
+    referenceEstimated: false,
+    shiftFile: 'curve_shiftfactors.tsv',
+  };
+  const requests = [
+    { ...inputs, domain: 'temperature', source: 'BT' },
+    { ...inputs, domain: 'temperature', source: 'manual' },
+    { ...inputs, domain: 'frequency', source: 'manual' },
+  ] as const;
+
+  it('sends the 1 Hz default, 6.2832 rad/s, for an emptied box', () => {
+    for (const request of requests) {
+      expect(
+        buildShiftTransformFields({ ...request, sweepFrequency: '' })
+          .sweep_frequency
+      ).toBe(6.2832);
+    }
+  });
+
+  it('sends a typed 0 as typed, for the server to refuse', () => {
+    for (const request of requests) {
+      expect(
+        buildShiftTransformFields({ ...request, sweepFrequency: 0 })
+          .sweep_frequency
+      ).toBe(0);
     }
   });
 });
