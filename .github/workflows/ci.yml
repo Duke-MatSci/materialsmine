@@ -66,6 +66,22 @@ jobs:
           npm run test
         env:
           CI: true
+
+      # Managed Services Tests (Python 3.8, as in services/Dockerfile)
+      - name: Setup Python 3.8 for managed services
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+          cache: pip
+          cache-dependency-path: services/requirements/prod_requirements.txt
+      - name: Install managed services dependencies
+        run: |
+          cd services
+          pip install -r requirements/prod_requirements.txt
+      - name: Run managed services tests
+        run: |
+          cd services
+          python -W ignore -m unittest discover -s tests -t .
       - run: npm install
       # - run: npm run test
   BuildFrontend:
