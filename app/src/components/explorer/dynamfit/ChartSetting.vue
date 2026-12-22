@@ -561,10 +561,9 @@
                   the fit.
                 </template>
                 <template v-else>
-                  The angular frequency your temperature sweep was measured at. Every shifted
-                  frequency is a<sub>T</sub> times this value.
+                  The angular frequency of your temperature sweep.
                 </template>
-                1 Hz is 6.2832 rad/s: multiply a frequency in Hz by 2π.
+                Multiply frequency in Hz by 2π: 1 Hz is 6.2832 rad/s.
               </HelpPopover>
             </label>
             <input
