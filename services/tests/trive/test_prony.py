@@ -3298,8 +3298,8 @@ def _single_debye_master():
     sits at the long-tau end of the fit window, on a small plateau. The
     smoothed fit then has an exactly-zero Hessian eigenvalue (a log-linear
     ramp that neither data nor penalty sees), on which scipy's trust-exact
-    subproblem loops forever without a shift: at std_scale=0.01 this happens
-    for the (N, smoothness) pairs in HANG_CASES.
+    subproblem can loop forever without a shift. Rounding decides which
+    (N, smoothness) pairs do, so they differ from one processor to another.
     """
     omega = np.logspace(0.0, 2.0, 60)
     E_stor = 1e3 + 1e6 * omega ** 2 / (1 + omega ** 2)
@@ -3311,8 +3311,6 @@ class TestNewtonHessianShift(unittest.TestCase):
     """The solver's Hessian carries a diagonal shift of
     _NEWTON_HESSIAN_SHIFT_EPS ulps of its largest diagonal entry; it changes
     the Newton step only, never the objective or the optimum."""
-
-    HANG_CASES = ((13, 2.0), (16, 1.0), (19, 0.5), (20, 0.7))
 
     @staticmethod
     def _matrix(dtype=np.float64):
@@ -3386,27 +3384,40 @@ class TestNewtonHessianShift(unittest.TestCase):
         np.testing.assert_allclose(np.diag(out) - np.diag(self._matrix(
             np.float32)), expected, rtol=1e-3)
 
-    def test_zero_eigenvalue_fit_completes(self):
-        """Without the shift each case spins until its time budget; with it
-        the fit finishes."""
+    def test_singular_hessian_spins_only_without_the_shift(self):
+        """Near the bottom of a valley with a flat floor the solve spins
+        until its time budget without the shift, and finishes with it."""
+        # c / 2 * (x + y)**2, flat along x = -y. Every entry is a power of
+        # two, so the Hessian's Cholesky factorization is exact and breaks
+        # down on every processor. The damping that would satisfy scipy's
+        # stopping test this close to the floor is too small to change c.
+        c = 2.0 ** 20
+        valley = mock.Mock(
+            fun=lambda x: c / 2 * x.sum() ** 2,
+            jac=lambda x: np.full(2, c * x.sum()),
+            hess=lambda x: np.full((2, 2), c))
+        x0 = np.array([2.0 ** -30, 0.0])
+        with mock.patch.object(prony_fit, '_NEWTON_HESSIAN_SHIFT_EPS', 0):
+            with self.assertRaises(prony_fit._NewtonBudgetExceeded):
+                prony_fit._newton_minimize(valley, x0, 0.15)
+        result = prony_fit._newton_minimize(
+            valley, x0, prony_fit._NEWTON_TIME_BUDGET)
+        self.assertLess(abs(result.x.sum()), 1e-6 * x0.sum())
+
+    def test_zero_eigenvalue_fits_complete(self):
+        """Every fit of a grid of settings finishes. Without the shift about
+        a quarter of them spin, a different quarter on each processor."""
         omega, E_stor, E_loss, sigma = _single_debye_master()
-        for N, smoothness in self.HANG_CASES:
-            with self.subTest(N=N, smoothness=smoothness):
-                kwargs = dict(N=N, smoothness=smoothness, solid=True,
-                              std_scale=0.01)
-                with mock.patch.object(
-                        prony_fit, '_NEWTON_HESSIAN_SHIFT_EPS', 0), \
-                        mock.patch.object(
-                            prony_fit, '_NEWTON_TIME_BUDGET', 0.15):
-                    with self.assertRaises(prony_fit.SmoothPronyFitTimeout):
-                        smooth_prony_fit(
-                            omega, E_stor, E_loss, sigma, sigma, **kwargs)
-                tau_i, E_i = smooth_prony_fit(
-                    omega, E_stor, E_loss, sigma, sigma, **kwargs)
-                self.assertEqual(len(tau_i), N)
-                self.assertEqual(len(E_i), N + 1)
-                self.assertTrue(np.all(np.isfinite(E_i)))
-                self.assertTrue(np.all(E_i > 0))
+        for N in range(13, 21):
+            for smoothness in (0.3, 0.5, 0.7, 1.0, 2.0):
+                with self.subTest(N=N, smoothness=smoothness):
+                    tau_i, E_i = smooth_prony_fit(
+                        omega, E_stor, E_loss, sigma, sigma, N=N,
+                        smoothness=smoothness, solid=True, std_scale=0.01)
+                    self.assertEqual(len(tau_i), N)
+                    self.assertEqual(len(E_i), N + 1)
+                    self.assertTrue(np.all(np.isfinite(E_i)))
+                    self.assertTrue(np.all(E_i > 0))
 
     def test_shift_leaves_bundled_fits_at_the_same_optimum(self):
         for name in BUNDLED_MASTER_CURVES:
@@ -3720,9 +3731,13 @@ class TestPlateauDistinguishability(unittest.TestCase):
         """(omega, E_stor, E_loss, std, std_scale) of a named fixture."""
         if fixture == 'unresolved':
             return _unresolved_equilibrium_curve() + (1.0,)
-        if fixture == 'viscous':
+        if fixture == 'negative-plateau':
+            # A viscous curve with its storage modulus 10% low: the best
+            # plateau is about -16, so nnls pins it at 0. On the curve as it
+            # is, the best plateau is 0 and rounding decides whether nnls
+            # returns 0 or a value near 1e-12.
             df = compute_complex(TAU, VISCOUS_E, num_pts=40)
-            E_stor = df['E Storage'].values
+            E_stor = 0.9 * df['E Storage'].values
             return (df['Frequency'].values, E_stor, df['E Loss'].values,
                     np.ones_like(E_stor), 1.0)
         if fixture.startswith('cavaille'):
@@ -4013,7 +4028,7 @@ class TestPlateauDistinguishability(unittest.TestCase):
                               bool(z2 < threshold))
 
     def test_pinned_plateau_is_indistinguishable(self):
-        for fixture, N, smoothness in (('viscous', 5, 0.0),
+        for fixture, N, smoothness in (('negative-plateau', 5, 0.0),
                                        ('unresolved', 10, 4.3)):
             with self.subTest(fixture=fixture, smoothness=smoothness):
                 _, E_i, quality = self._fit(self._data(fixture), N, smoothness)
