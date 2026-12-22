@@ -53,7 +53,8 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
         numpy.ndarray: log10 a_T per row, in the input's order.
 
     Raises:
-        ValueError: for unequal lengths, a non-finite temperature, a modulus
+        ValueError: for unequal lengths, a non-finite temperature, a
+            temperature at or below absolute zero, a modulus
             that is not positive and finite, fewer than two distinct
             temperatures, or T_ref outside the sweep.
     """
@@ -66,6 +67,10 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
             "Temperature, storage and loss columns must have equal lengths.")
     if not np.all(np.isfinite(T)):
         raise ValueError("Every temperature must be a finite number.")
+    if np.any(T <= -_KELVIN):
+        raise ValueError(
+            f"The sweep's temperature {T.min():g} °C is at or below absolute "
+            "zero (-273.15 °C).")
     for name, E in (('storage', E_stor), ('loss', E_loss)):
         if not np.all(np.isfinite(E) & (E > 0)):
             raise ValueError(
