@@ -13,8 +13,6 @@ so a sweep's own moduli give its shift factors with no model fitted.
 
 import numpy as np
 
-from .calibration import argmax_peak
-
 # Rows whose tan delta falls below this are not referred to: each step divides
 # by delta, so where the loss nearly vanishes noise in |E*| becomes decades of
 # a_T.
@@ -40,16 +38,16 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
 
     Rows are taken in ascending temperature; where a temperature repeats,
     log10|E*| and the loss angle are averaged over its rows. With
-    rubber_correction, |E*| above the tan delta peak T_peak is divided by
-    T/T_peak in kelvin, since rubber elasticity makes it proportional to
-    absolute temperature. The steps are summed from the coldest temperature
+    rubber_correction, |E*| is divided by absolute temperature on every row,
+    since rubber elasticity makes it proportional to T in kelvin. The steps
+    are summed from the coldest temperature
     and the value at T_ref, interpolated linearly, is subtracted.
 
     Parameters:
         T: temperatures in C, one per row.
         E_stor, E_loss: storage and loss moduli (E or G, any unit).
         T_ref (float): reference temperature in C, inside the sweep.
-        rubber_correction (bool): apply the correction above T_peak.
+        rubber_correction (bool): divide |E*| by T in kelvin.
 
     Returns:
         numpy.ndarray: log10 a_T per row, in the input's order.
@@ -57,8 +55,7 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
     Raises:
         ValueError: for unequal lengths, a non-finite temperature, a modulus
             that is not positive and finite, fewer than two distinct
-            temperatures, T_ref outside the sweep, or (with the correction
-            on) no tan delta peak.
+            temperatures, or T_ref outside the sweep.
     """
     T = np.array(T, dtype=float)
     E_stor = np.array(E_stor, dtype=float)
@@ -87,15 +84,7 @@ def booij_thoone_log10_shift(T, E_stor, E_loss, T_ref,
     delta = np.arctan2(E_loss, E_stor)
 
     if rubber_correction:
-        order = np.argsort(T, kind='stable')
-        try:
-            T_peak = T[order][argmax_peak(E_loss[order] / E_stor[order])]
-        except ValueError:
-            raise ValueError(
-                "The sweep has no tan δ peak, which the rubber "
-                "correction above the glass transition needs.") from None
-        above = T > T_peak
-        log_E[above] -= np.log10((T[above] + _KELVIN) / (T_peak + _KELVIN))
+        log_E -= np.log10(T + _KELVIN)
 
     T_u, inverse, (log_E_u, delta_u) = _distinct(T, (log_E, delta))
     mean_delta = 0.5 * (delta_u[1:] + delta_u[:-1])
