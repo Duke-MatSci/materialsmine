@@ -66,6 +66,16 @@ jobs:
           npm run test
         env:
           CI: true
+
+      # Managed Services Tests (in the image services/Dockerfile builds, because
+      # ubuntu-latest no longer offers its Python 3.8)
+      - name: Build managed services image
+        run: docker build -t managedservices-test services
+      - name: Run managed services tests
+        # The Tri-VE tests also read files from app/, next to services/
+        run: |
+          docker run --rm -v "$PWD/app:/app:ro" managedservices-test \
+            python -W ignore -m unittest discover -s tests -t .
       - run: npm install
       # - run: npm run test
   BuildFrontend:
