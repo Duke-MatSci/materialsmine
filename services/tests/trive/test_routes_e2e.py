@@ -38,6 +38,7 @@ from app.config import Config
 from app.utils.util import upload_init
 
 from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
+from ._peakless_sweep import PEAKLESS_SLOPE, peakless_sweep
 from ._route_helpers import make_app, make_token
 from ._figure_lines import (
     facet_axes, names_number, trace_x, trace_y, vertical_lines,
@@ -1164,7 +1165,7 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
         cls._write(cls.EDGE, T, 9.0 - 0.004 * T,
                    0.1 + 0.3 * np.exp(-((T - 78.0) / 4.0) ** 2))
         # tan delta only rises with T: no peak.
-        cls._write(cls.PEAKLESS, T, 9.0 - 0.01 * T, 0.01 + 0.0001 * T)
+        cls._write(cls.PEAKLESS, T, *peakless_sweep(T))
         with open(os.path.join(tmp, cls.PEAKLESS_TABLE), 'w') as f:
             for T_row, log_a_T in zip(np.arange(0.0, 81.0, 10.0),
                                       np.linspace(2.0, -2.0, 9)):
@@ -1295,10 +1296,9 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
         self.assertIn('loss', message.lower())
         self.assertIn('199.38 °C', message)
 
-    def test_peakless_sweep_returns_400_about_the_missing_peak(self):
+    def test_peakless_sweep_without_a_typed_tg_returns_400(self):
         """With no tan delta peak an estimated reference is a 400 that
-        points to typing one or to a shift-factor file; a typed one is a
-        400 about the peak too. Neither mentions prominence."""
+        points to a shift-factor file and does not mention prominence."""
         for case, extra in {'blank': {},
                             'Tg_estimate': {'Tg_estimate': True}}.items():
             with self.subTest(case=case):
@@ -1306,9 +1306,20 @@ class TestExtractRouteBooijThoone(unittest.TestCase):
                 self.assertIn('peak', message)
                 self.assertIn('file', message.lower())
                 self.assertNotIn('prominence', message)
-        message = self._refused(self._post(self.PEAKLESS, Tg=40.0))
-        self.assertIn('peak', message)
-        self.assertNotIn('prominence', message)
+
+    def test_typed_tg_shifts_a_sweep_without_a_tan_delta_peak(self):
+        """With a typed Tg a sweep needs no tan delta peak: every row is
+        shifted by its exact a_T, the rubber correction included."""
+        response = self._ok(self._post(self.PEAKLESS, Tg=40.0))
+        self.assertEqual(response['Tg'], 40.0)
+        table = response['shift-table']
+        T = np.arange(0.0, 81.0, 2.0)
+        np.testing.assert_allclose([r['Temperature'] for r in table], T,
+                                   rtol=0, atol=1e-9)
+        # The file's seven digits of modulus limit the agreement.
+        np.testing.assert_allclose(np.log10([r['a_T'] for r in table]),
+                                   PEAKLESS_SLOPE * (T - 40.0),
+                                   rtol=0, atol=1e-4)
 
     # The request fields a shift-coefficient fit once read; none is read now.
     RETIRED_FIELDS = {

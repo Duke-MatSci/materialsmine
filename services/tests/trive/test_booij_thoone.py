@@ -29,33 +29,35 @@ from app.trive import (
 from app.utils.util import upload_init
 
 from ._paths import DYNAMFIT_DIR
+from ._peakless_sweep import PEAKLESS_SLOPE, peakless_sweep
 
-# Ascending-temperature row -> (T in C, log10 a_T with the rubber correction,
-# log10 a_T without it), referred to estimate_tg's tan delta peak.
+# Ascending-temperature row -> (T in C, log10 a_T with the rubber correction
+# on every row, log10 a_T without it), referred to estimate_tg's tan delta
+# peak.
 ACCEPTANCE = {
     'VeroCyan-1Hz_temp.tsv': {
-        0: (-9.99, 10.801126, 10.801126),
-        61: (48.73, 4.595202, 4.595202),
+        0: (-9.99, 13.003023, 10.801126),
+        61: (48.73, 4.757874, 4.595202),
         121: (99.39, -2.959703, -2.841940),
     },
     'PETMP-TATATO-OLD-wide-bar-1Hz_temp.tsv': {
-        0: (31.381, 4.762090, 4.762090),
+        0: (31.381, 4.997165, 4.762090),
         37: (59.314, -0.799597, -0.788552),
         74: (89.374, -2.905858, -2.006415),
     },
     'PMMA-R09-1Hz_temp-sweep-clean.csv': {
-        0: (91.3812, 11.348602, 11.348602),
-        37: (145.4806, 2.844897, 2.844897),
+        0: (91.3812, 12.423392, 11.348602),
+        37: (145.4806, 2.889641, 2.844897),
         74: (184.4753, -4.061774, -3.836805),
     },
     'agilus30-1Hz_temp.tsv': {
-        0: (-30.03, 9.214634, 9.214634),
-        42: (3.67, 2.219147, 2.219147),
+        0: (-30.03, 9.771676, 9.214634),
+        42: (3.67, 2.259346, 2.219147),
         84: (37.70, -1.869626, -1.806636),
     },
     'dgeba-ipda-wide-bar-1Hz_temp.tsv': {
-        0: (99.97, 11.085078, 11.085078),
-        47: (155.74, 3.469396, 3.469396),
+        0: (99.97, 14.202621, 11.085078),
+        47: (155.74, 3.533851, 3.469396),
         90: (195.98, -4.731013, -3.397973),
         94: (199.38, -17.673837, -14.566916),
     },
@@ -96,13 +98,6 @@ def _peaked_sweep():
     return T, E_stor, E_loss
 
 
-def _monotone_sweep():
-    """A sweep whose tan delta only rises with T, so it has no peak."""
-    T = np.arange(0.0, 101.0, 2.0)
-    E_stor, E_loss = _moduli(9.0 - 0.05 * T, 0.05 + 0.002 * T)
-    return T, E_stor, E_loss
-
-
 def _exact_sweep():
     """Unevenly spaced temperatures, a quadratic log10 a_T, a constant loss
     angle n*pi/2 and |E*| = G0 * a_T**n, for which BT is exact."""
@@ -125,7 +120,8 @@ def _floor_sweep(tan_delta):
 class TestBooijThooneLog10Shift(unittest.TestCase):
     def test_bundled_sweeps_match_the_reference_values(self):
         """Each bundled sweep, referred to its tan delta peak, gives the
-        tabulated log10 a_T with and without the rubber correction."""
+        tabulated log10 a_T with the rubber correction on every row and
+        without it."""
         for name, rows in ACCEPTANCE.items():
             T, E_stor, E_loss, T_ref = _load(name)
             on = booij_thoone_log10_shift(T, E_stor, E_loss, T_ref)
@@ -149,8 +145,7 @@ class TestBooijThooneLog10Shift(unittest.TestCase):
 
     def test_constant_loss_angle_power_law_is_recovered_exactly(self):
         """With a constant loss angle and |E*| a power of a_T, BT without the
-        rubber correction returns log10 a_T minus its value at T_ref (no tan
-        delta peak is needed)."""
+        rubber correction returns log10 a_T minus its value at T_ref."""
         T, E_stor, E_loss, log10_a_T = _exact_sweep()
         for k in (0, 6, len(T) - 1):
             with self.subTest(T_ref=T[k]):
@@ -173,21 +168,17 @@ class TestBooijThooneLog10Shift(unittest.TestCase):
             rtol=0, atol=1e-12,
         )
 
-    def test_rubber_correction_divides_modulus_by_T_over_T_peak_above_it(self):
-        """With the correction on, the result equals the uncorrected result
-        for |E*| divided by T/T_peak in kelvin above the tan delta peak and
-        left alone at and below it."""
-        T, E_stor, E_loss = _peaked_sweep()
-        T_peak = 50.0
-        factor = np.where(T > T_peak, (T + 273.15) / (T_peak + 273.15), 1.0)
-        for T_ref in (30.0, 50.0, 80.0):
+    def test_rubber_correction_divides_every_row_by_absolute_temperature(self):
+        """With the correction on, |E*| proportional to absolute temperature
+        adds nothing to a_T on any row, on either side of T_ref and with no
+        tan delta peak in the sweep."""
+        T = np.arange(0.0, 101.0, 2.0)
+        E_stor, E_loss = _moduli(*peakless_sweep(T))
+        for T_ref in (30.0, 50.0, 81.0):
             with self.subTest(T_ref=T_ref):
-                on = booij_thoone_log10_shift(T, E_stor, E_loss, T_ref)
-                off = booij_thoone_log10_shift(
-                    T, E_stor / factor, E_loss / factor, T_ref,
-                    rubber_correction=False,
-                )
-                np.testing.assert_allclose(on, off, rtol=0, atol=1e-10)
+                out = booij_thoone_log10_shift(T, E_stor, E_loss, T_ref)
+                np.testing.assert_allclose(out, PEAKLESS_SLOPE * (T - T_ref),
+                                           rtol=0, atol=1e-10)
 
     def test_repeated_temperature_averages_log_modulus_and_loss_angle(self):
         """Rows sharing a temperature act as one row whose log10|E*| and loss
@@ -265,24 +256,6 @@ class TestBooijThooneLog10Shift(unittest.TestCase):
         booij_thoone_window(T, E_stor, E_loss, 40.0)
         for given, copy in zip((T, E_stor, E_loss), copies):
             np.testing.assert_array_equal(given, copy)
-
-    def test_without_rubber_correction_no_peak_is_needed(self):
-        """A sweep with no tan delta peak shifts fine with the correction
-        off."""
-        T, E_stor, E_loss = _monotone_sweep()
-        out = booij_thoone_log10_shift(T, E_stor, E_loss, 50.0,
-                                       rubber_correction=False)
-        self.assertTrue(np.all(np.isfinite(out)))
-
-    def test_rubber_correction_without_tan_delta_peak_raises(self):
-        """With the correction on, a sweep with no tan delta peak is a
-        ValueError that says so and offers no prominence advice."""
-        T, E_stor, E_loss = _monotone_sweep()
-        with self.assertRaises(ValueError) as ctx:
-            booij_thoone_log10_shift(T, E_stor, E_loss, 50.0)
-        message = str(ctx.exception).lower()
-        self.assertIn('peak', message)
-        self.assertNotIn('prominence', message)
 
     def test_reference_outside_the_sweep_raises(self):
         """T_ref below the coldest or above the hottest temperature is a

@@ -29,6 +29,7 @@ from app.config import Config
 from app.utils.util import upload_init
 
 from ._paths import DYNAMFIT_DIR
+from ._peakless_sweep import PEAKLESS_SLOPE, peakless_sweep
 
 
 class TestTtsTemperatureToFrequencyV2(unittest.TestCase):
@@ -273,7 +274,7 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
             result["E''"].to_numpy(),
             source.loc[result['row'], "E''"].to_numpy())
         log10_a_T = self._log10_by_row(result)
-        for row, expected in ((0, 11.085078), (47, 3.469396),
+        for row, expected in ((0, 14.202621), (47, 3.533851),
                               (90, -4.731013)):
             with self.subTest(row=row):
                 self.assertAlmostEqual(log10_a_T[row], expected, delta=1e-6)
@@ -287,8 +288,8 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
         self.assertEqual(len(result), 75)
         log10_a_T = self._log10_by_row(result)
         # The table's values at the tan delta peak, less row 74's.
-        self.assertAlmostEqual(log10_a_T[0], 11.348602 + 4.061774, delta=2e-6)
-        self.assertAlmostEqual(log10_a_T[37], 2.844897 + 4.061774, delta=2e-6)
+        self.assertAlmostEqual(log10_a_T[0], 12.423392 + 4.061774, delta=2e-6)
+        self.assertAlmostEqual(log10_a_T[37], 2.889641 + 4.061774, delta=2e-6)
         self.assertAlmostEqual(log10_a_T[74], 0.0, delta=1e-12)
 
     def test_bt_drops_a_cold_end_without_loss_and_keeps_rows_whole(self):
@@ -355,13 +356,18 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
                     tts_temperature_to_frequency_V2(_bt_peaked_df(), 'BT',
                                                     Tg=Tg)
 
-    def test_bt_rejects_a_sweep_without_a_tan_delta_peak(self):
-        """'BT' applies the rubber correction, so a sweep whose tan delta
-        has no peak is a ValueError."""
+    def test_bt_shifts_a_sweep_without_a_tan_delta_peak(self):
+        """The rubber correction applies to every row and needs no tan delta
+        peak: a sweep without one is shifted by its exact a_T."""
         T = np.arange(0.0, 101.0, 2.0)
-        df = _bt_peaked_df(tan_delta=0.05 + 0.002 * T)
-        with self.assertRaises(ValueError):
-            tts_temperature_to_frequency_V2(df, 'BT', Tg=50.0)
+        E_stor, E_loss = _bt_moduli(*peakless_sweep(T))
+        df = pd.DataFrame({'Temperature': T, "E'": E_stor, "E''": E_loss,
+                           'row': np.arange(len(T))})
+        result = tts_temperature_to_frequency_V2(df, 'BT', Tg=50.0)
+        self.assertEqual(len(result), len(T))
+        np.testing.assert_allclose(
+            self._log10_by_row(result).loc[df['row']],
+            PEAKLESS_SLOPE * (T - 50.0), rtol=0, atol=1e-10)
 
     def test_bt_does_not_mutate_input(self):
         """The input frame is unchanged by a 'BT' transform that drops
@@ -374,8 +380,8 @@ class TestTtsTemperatureToFrequencyV2BT(unittest.TestCase):
         pd.testing.assert_frame_equal(df, before)
 
     def test_shift_table_wins_over_bt(self):
-        """With a shift table, 'BT' uses the table: no Tg, no constant
-        Frequency and no tan delta peak are needed."""
+        """With a shift table, 'BT' uses the table: no Tg and no
+        constant Frequency are needed."""
         T = np.array([25.0, 30.0, 35.0])
         df = pd.DataFrame({
             'Temperature': T,
