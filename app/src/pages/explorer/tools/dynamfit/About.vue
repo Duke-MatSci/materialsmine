@@ -178,7 +178,9 @@
           frequency in rad/s: the values are used as given, so a file in Hz yields relaxation
           times, and a G(t) time axis, 2π times too long. Multiply by 2π before uploading if
           your instrument reports Hz. A temperature sweep is treated as measured at the
-          Measurement frequency set under Shift Factors, 6.2832 rad/s (1 Hz) by default. The
+          <em>Measurement frequency</em> set under Shift Factors, 6.2832 rad/s (1 Hz) by default. For a
+          master curve the same box is labelled <em>Temperature view at</em> and sets the frequency its
+          temperature view is drawn at. The
           moduli are passed through unchanged: plots and tables label them G and Pa, but they
           keep whatever units, and whatever kind of modulus, you supply.
         </p>

@@ -949,10 +949,10 @@ const applyDefaultPronyTerms = (fileText: string): void => {
 };
 
 // Clear everything inside the ω-T segment — source, reference temperature,
-// estimate flag, measurement frequency, shift file — without touching the checkbox
-// itself. skipTtspWatchers marks the writes as programmatic, keeping the
-// ω-T checkbox, reference-temperature, estimate and frequency watchers from arming the
-// Update link or refitting over a reset.
+// estimate flag, measurement frequency, shift file — without touching the
+// checkbox itself. skipTtspWatchers marks the writes as programmatic, keeping
+// the ω-T checkbox, reference-temperature, estimate and frequency watchers
+// from arming the Update link or refitting over a reset.
 const resetTtspSegment = (): void => {
   ttspClearings++;
   skipTtspWatchers.value = true;
