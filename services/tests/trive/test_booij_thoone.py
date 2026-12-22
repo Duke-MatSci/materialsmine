@@ -301,6 +301,33 @@ class TestBooijThooneLog10Shift(unittest.TestCase):
                     booij_thoone_log10_shift(T_bad, E_stor, E_loss, 50.0,
                                              rubber_correction=False)
 
+    def test_temperature_at_or_below_absolute_zero_raises(self):
+        """A temperature at or below -273.15 C is a ValueError naming it,
+        with the rubber correction on or off; one just above is shifted."""
+        T, E_stor, E_loss = _peaked_sweep()
+        for rubber in (True, False):
+            for bad in (-999.0, -273.15):
+                with self.subTest(rubber_correction=rubber, value=bad):
+                    T_bad = T.copy()
+                    T_bad[3] = bad
+                    with self.assertRaisesRegex(ValueError, f'{bad:g} °C'):
+                        booij_thoone_log10_shift(T_bad, E_stor, E_loss, 50.0,
+                                                 rubber_correction=rubber)
+
+        # A constant loss angle n*pi/2 and |E*| proportional to T in kelvin:
+        # a_T is 1 on every row once corrected, (T/T_ref)**(1/n) before.
+        T = np.array([-273.0, 0.0, 50.0, 100.0])
+        n = 0.3
+        log10_T = np.log10(T + 273.15)
+        E_stor, E_loss = _moduli(6.0 + log10_T,
+                                 np.full(len(T), np.tan(n * np.pi / 2)))
+        for rubber, expected in ((True, np.zeros(len(T))),
+                                 (False, (log10_T - log10_T[2]) / n)):
+            with self.subTest(rubber_correction=rubber, value=-273.0):
+                out = booij_thoone_log10_shift(T, E_stor, E_loss, 50.0,
+                                               rubber_correction=rubber)
+                np.testing.assert_allclose(out, expected, rtol=0, atol=1e-10)
+
     def test_unequal_lengths_raise(self):
         """Inputs of different lengths are a ValueError."""
         T, E_stor, E_loss = _peaked_sweep()
