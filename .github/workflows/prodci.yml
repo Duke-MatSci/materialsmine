@@ -131,6 +131,7 @@ jobs:
       version_output: ${{ steps.version.outputs.nextVer }}
   buildFrontendApp:
     needs: [release]
+    if: needs.release.outputs.version_output != ''
     uses: Duke-MatSci/materialsmine/.github/workflows/prodBuilder.yml@main
     with:
       myid: app
@@ -143,7 +144,7 @@ jobs:
       MM_GHT: ${{ secrets.MM_GHT }}
       FE_PORT: ${{ secrets.FE_PORT }}
   buildBackendApp:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.release.outputs.version_output != ''
     needs: [buildFrontendApp, release]
     uses: Duke-MatSci/materialsmine/.github/workflows/prodBuilder.yml@main
     with:
@@ -155,7 +156,7 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
   buildMgdServicesApp:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.release.outputs.version_output != ''
     needs: release
     uses: Duke-MatSci/materialsmine/.github/workflows/prodBuilder.yml@main
     with:
@@ -167,7 +168,7 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
   buildWhyisApp:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.release.outputs.version_output != ''
     needs: release
     uses: Duke-MatSci/materialsmine/.github/workflows/prodBuilder.yml@main
     with:
@@ -179,9 +180,10 @@ jobs:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
   testBuilds:
+    if: needs.release.outputs.version_output != ''
     runs-on: ubuntu-latest
     needs:
-      [buildFrontendApp, buildBackendApp, buildMgdServicesApp, buildWhyisApp]
+      [buildFrontendApp, buildBackendApp, buildMgdServicesApp, buildWhyisApp, release]
     env:
       MM_MONGO_USER: ${{secrets.MM_MONGO_USER}}
       MM_MONGO_PWD: ${{secrets.MM_MONGO_PWD}}
