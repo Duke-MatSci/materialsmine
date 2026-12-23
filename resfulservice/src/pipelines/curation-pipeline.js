@@ -45,11 +45,18 @@ exports.curationSearchQuery = async (input) => {
     curationSampleFilter.user = ObjectId.isValid(user) ? ObjectId(user) : user;
   }
 
+  const visibleTo = input?.filter?.visibleTo;
+
   const filter = {};
   const pageNumber = input?.pageNumber ? parseInt(input?.pageNumber, 10) : 1;
   const pageSize = input?.pageSize ? parseInt(input?.pageSize, 10) : 20;
   const skip = (pageNumber - 1) * pageSize;
-  if (status) filter.status = status.replace('_', ' ');
+  if (visibleTo && !user) {
+    const uid = ObjectId.isValid(visibleTo) ? ObjectId(visibleTo) : visibleTo;
+    filter.$or = [{ status: 'Approved' }, { user: uid }];
+  } else if (status) {
+    filter.status = status.replace('_', ' ');
+  }
   if (typeof isNewCuration === 'boolean') filter.isNewCuration = isNewCuration;
 
   const data = await XmlData.aggregate([

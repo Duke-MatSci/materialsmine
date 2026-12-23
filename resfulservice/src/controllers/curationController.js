@@ -158,7 +158,10 @@ exports.curateXlsxSpreadsheet = async (req, res, next) => {
 
     let datasets;
     if (query.dataset) {
-      datasets = await DatasetId.findOne({ _id: query.dataset });
+      const datasetFilter = user?.roles !== userRoles.isAdmin
+        ? { _id: query.dataset, user: user._id }
+        : { _id: query.dataset };
+      datasets = await DatasetId.findOne(datasetFilter);
     } else {
       const citationPrefix = result.Control_ID?.charAt(0);
       const pubYear = result.Control_ID.match(/_(\d{4})\.xml/)?.[1];
@@ -770,14 +773,19 @@ exports.getCurationXml = async (req, res, next) => {
   const { controlID } = params;
 
   try {
-    const regex = new RegExp(controlID, 'i');
+    const escapedId = controlID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escapedId, 'i');
 
     // Perform searches on both collections simultaneously using Promise.all
     const [curatedSample, xmlData] = await Promise.all([
-      CuratedSamples.findOne({ 'object.Control_ID': { $regex: regex } }, null, {
-        lean: true
-      }),
-      XmlData.findOne({ title: { $regex: regex } }, null, { lean: true })
+      CuratedSamples.findOne({
+        'object.Control_ID': { $regex: regex },
+        entityState: 'Approved'
+      }, null, { lean: true }),
+      XmlData.findOne({
+        title: { $regex: regex },
+        entityState: 'IngestSuccess'
+      }, null, { lean: true })
     ]);
 
     // Determine which result to use based on availability
@@ -1839,9 +1847,11 @@ exports.approveCuration = async (req, res, next) => {
       }
     };
 
+    const ownerField = isNew ? 'user' : 'iduser';
+    const ownerFilter = isAdmin ? {} : { [ownerField]: user._id };
     const options = { new: true, lean: true };
     const curation = await model.findOneAndUpdate(
-      { _id: curationId },
+      { _id: curationId, ...ownerFilter },
       update,
       options
     );

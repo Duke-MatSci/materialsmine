@@ -5,12 +5,19 @@ const errorFormater = require('../../../utils/errorFormater');
 const paginator = require('../../../utils/paginator');
 const CuratedSamples = require('../../../models/curatedSamples');
 const { curationSearchQuery } = require('../../../pipelines/curation-pipeline');
-const { CurationStateSubstitutionMap } = require('../../../../config/constant');
+const { CurationStateSubstitutionMap, userRoles } = require('../../../../config/constant');
 
 const xmlFinderQuery = {
-  xmlFinder: async (_, { input }, { req }) => {
+  xmlFinder: async (_, { input }, { user, req, isAuthenticated }) => {
     req.logger?.info('[xmlFinder] Function Entry');
     try {
+      if (!input) input = {};
+      if (!input.filter) input.filter = {};
+      if (!isAuthenticated) {
+        input.filter.status = 'Approved';
+      } else if (user?.roles !== userRoles.isAdmin) {
+        input.filter.visibleTo = String(user._id);
+      }
       const { xmlData, count } = await curationSearchQuery(input);
       const pagination = paginator(count, input?.pageNumber, input?.pageSize);
       return Object.assign(pagination, { xmlData });
@@ -20,7 +27,7 @@ const xmlFinderQuery = {
     }
   },
 
-  xmlViewer: async (_, { input }, { req }) => {
+  xmlViewer: async (_, { input }, { user, req, isAuthenticated }) => {
     req.logger?.info('[xmlViewer] Function Entry');
     const { id, isNewCuration, requireApproval } = input;
     try {
@@ -33,6 +40,12 @@ const xmlFinderQuery = {
 
         if (!curationSample) {
           return errorFormater('curationSample not found', 404);
+        }
+
+        const isAdmin = isAuthenticated && user?.roles === userRoles.isAdmin;
+        const isOwner = isAuthenticated && String(curationSample.user) === String(user?._id);
+        if (!isAdmin && !isOwner && curationSample.entityState !== 'Approved') {
+          return errorFormater('Curation not found or not approved', 404);
         }
 
         if (requireApproval && curationSample.entityState !== 'Approved') {
@@ -66,6 +79,12 @@ const xmlFinderQuery = {
         );
 
         if (!xmlData) return errorFormater('XmlData not found', 404);
+
+        const isAdmin = isAuthenticated && user?.roles === userRoles.isAdmin;
+        const isOwner = isAuthenticated && String(xmlData.iduser) === String(user?._id);
+        if (!isAdmin && !isOwner && xmlData.entityState !== 'IngestSuccess') {
+          return errorFormater('Curation not found or not approved', 404);
+        }
 
         if (requireApproval && xmlData.entityState !== 'IngestSuccess') {
           return errorFormater('Curation must be approved before publishing', 403);

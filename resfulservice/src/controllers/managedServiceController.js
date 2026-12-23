@@ -62,6 +62,12 @@ exports.manageServiceRequest = async (req, res, next) => {
       }
     }
 
+    if (appName === 'loadxml' && req.method !== 'POST') {
+      return next(
+        errorWriter(req, 'loadxml requires POST', 'manageServiceRequest', 405)
+      );
+    }
+
     if (controlId && !/^[a-zA-Z0-9_-]+$/.test(controlId)) {
       return next(
         errorWriter(req, 'Invalid resource identifier', 'manageServiceRequest', 400)
