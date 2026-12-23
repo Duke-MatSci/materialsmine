@@ -9,6 +9,7 @@ from app.ontology.helpers.extract import details_from_turtle
 from app.ontology.cache_service import check_cache, save_to_cache
 from app.ontology.helpers.validation import DEFAULT_ONTOLOGY_LINK, FREQ_UNITS, _build_shapes_graph, _load_graph_from_text_or_link, _detect_mm_base_iri, _serialize_shacl_results, _collect_resolvable_urls, _head_check
 from app.ontology.helpers.crud import push_to_fuseki, list_named_graphs, upsert_np_graphs_strict_transaction, delete_np_graphs
+from app.ontology.helpers import qudt_units, sio_migration
 from app.ontology.helpers.materialize import materialize_all_types, materialize_nanopub_types, cleanup_inferred_types, get_materialize_status
 
 ontology = Blueprint("ontology", __name__, url_prefix="/ontology")
@@ -345,8 +346,8 @@ def delete_nanopub(request_id):
       "entity_uri": "http://materialsmine.org/np/..."
     }
 
-    Discovers all named graphs whose URI starts with entity_uri
-    and clears them from Fuseki in a single transaction.
+    Finds which of the nanopub's four named graphs exist and clears
+    them from Fuseki in a single transaction.
     """
     try:
         payload = request.get_json(silent=True) or {}
@@ -364,7 +365,10 @@ def delete_nanopub(request_id):
             clean_ok, clean_info = cleanup_inferred_types(entity_uri, logger=app.logger)
             report["inferred_cleanup"] = {"ok": clean_ok, **clean_info}
 
-        return jsonify({"message": "ok" if ok else "No graphs found", "report": report}), 200
+        found = ok and report.get("graphs_deleted")
+        response = jsonify({"message": "ok" if found else "No graphs found", "report": report})
+        response.headers["responseId"] = request_id
+        return response, 200
 
     except Exception as e:
         return jsonify({"message": str(e)}), 500
@@ -383,3 +387,32 @@ def inference_status(request_id):
     """
     status = get_materialize_status()
     return jsonify(status), 200
+
+
+@ontology.route("/units/", methods=["POST"])
+@log_errors
+@request_logger
+@token_required
+def load_qudt_units(request_id):
+    """
+    POST /ontology/units/
+
+    Loads the bundled QUDT unit vocabulary into Fuseki as its versioned
+    graph and drops the other versioned QUDT unit graphs.
+    """
+    body, status = qudt_units.load_units()
+    return jsonify(body), status
+
+
+@ontology.route("/migrate-sio/", methods=["POST"])
+@log_errors
+@request_logger
+@token_required
+def migrate_sio(request_id):
+    """
+    POST /ontology/migrate-sio/
+    Rewrite the named SIO predicates in the nanopub graphs to their numbered
+    forms and report the counts migrated, remaining and skipped.
+    """
+    body, status = sio_migration.migrate_sio_predicates()
+    return jsonify(body), status

@@ -38,7 +38,7 @@ describe('Admin Controllers Unit Tests:', function () {
   const req = {
     logger,
     body: {},
-    user: { _id: '60d5f4b8f5f3a3e7a1bce100' },
+    user: { _id: '60d5f4b8f5f3a3e7a1bce100', roles: 'isAdmin' },
     params: {},
     query: {}
   };

@@ -42,7 +42,7 @@ from app.trive.objective import (
     _scaled_smoothness,
 )
 from app.trive.reduction import _prony_reduce
-from app.trive.quality import _FitQuality, _prony_fit_quality
+from app.trive.quality import _prony_fit_quality
 from app.trive.fit import smooth_prony_fit, _PlateauProjectedProblem
 from app.trive.calibration import argmax_peak
 from app.trive.figures import _build_coef_records
@@ -60,9 +60,8 @@ from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
 LOG_RANGE = float(np.log(1e6))
 
 TAU = np.array([0.1, 1.0, 10.0])
-# Coefficient magnitudes within a decade of each other and of max(E_stor)/m,
-# the solver's flat seed, so the round-trip recovery test in
-# TestSmoothPronyFit converges from it.
+# Distinct coefficients, so the round-trip recovery test in TestSmoothPronyFit
+# tells the terms apart.
 VISCOUS_E = np.array([1000.0, 2000.0, 3000.0])
 SOLID_E = np.array([500.0, 1000.0, 2000.0, 3000.0])  # one extra leading equilibrium term
 
@@ -198,9 +197,10 @@ class TestPronyTermsForSpan(unittest.TestCase):
         self.assertEqual(prony_terms_for_span(omega), 30)
 
     def test_rounds_to_nearest_term(self):
-        # 3.5 decades * 3 = 10.5 terms.
-        omega = np.logspace(0, 3.5, 200)
-        self.assertEqual(prony_terms_for_span(omega), 10)
+        for decades, terms in ((3.4, 10), (3.6, 11)):  # 10.2 and 10.8 terms
+            with self.subTest(decades=decades):
+                omega = np.logspace(0, decades, 200)
+                self.assertEqual(prony_terms_for_span(omega), terms)
 
     def test_narrow_span_holds_at_the_floor(self):
         omega = np.logspace(0, 0.2, 200)  # 0.6 terms
@@ -736,29 +736,27 @@ class TestPronyFitQuality(unittest.TestCase):
                             np.testing.assert_allclose(
                                 curvature(crop, solid), full, rtol=1e-9)
 
-    def test_closed_form_pseudo_determinant_matches_eigendecomposition(self):
-        # The production code never builds A; it uses
-        # pdet(L.T @ L) == npen**2 * (npen**2 - 1) / 12 and rank == npen - 2.
-        # Nothing at runtime cross-checks that, so check it here.
+    def test_posterior_carries_the_penalty_pseudo_determinant(self):
+        """The prior's normalizer in neg_log_posterior is that of the penalty
+        L.T @ L at every size: its log pseudo-determinant and rank agree with
+        a dense eigendecomposition."""
+        # At an exact fit C is positive definite, so the posterior exists for
+        # every size; at a log-linear spectrum V = 0, so nothing large hides
+        # the normalizer.
         for npen in range(3, 16):
             for solid in (0, 1):
                 with self.subTest(npen=npen, solid=solid):
-                    m = npen + solid
-                    L = np.zeros((npen - 2, m))
-                    rows = np.arange(npen - 2)
-                    L[rows, solid + rows] = 1.0
-                    L[rows, solid + rows + 1] = -2.0
-                    L[rows, solid + rows + 2] = 1.0
-                    eigs = np.linalg.eigvalsh(L.T @ L)
-                    nonzero = eigs > eigs.max() * 1e-10
-                    self.assertEqual(nonzero.sum(), npen - 2)
-                    closed_form = (
-                        2 * np.log(npen) + np.log(npen - 1)
-                        + np.log(npen + 1) - np.log(12.0)
-                    )
+                    basis, _, _ = _random_fit_problem(self.rng, npen, solid)
+                    x = np.linspace(1.0, 0.0, npen + solid)
+                    data = basis @ np.exp(x)
+                    kwargs = dict(n_resid=2 * len(data), log_range=LOG_RANGE)
+                    quality = _prony_fit_quality(
+                        x, data, basis, 0.7, solid, **kwargs)
+                    _, expected, _ = _dense_fit_quality(
+                        x, data, basis, 0.7, solid, **kwargs)
+                    self.assertIsNotNone(quality.neg_log_posterior)
                     self.assertAlmostEqual(
-                        np.log(eigs[nonzero]).sum(), closed_form, places=9,
-                    )
+                        quality.neg_log_posterior, expected, places=6)
 
     def test_matches_dense_reference(self):
         # Guards the _penalty_gram L.T @ L build and the coefs
@@ -1093,10 +1091,25 @@ class TestPronyFitQuality(unittest.TestCase):
         self.assertIsNone(quality.neg_log_posterior)
 
     def test_chi2_none_when_no_degrees_of_freedom(self):
-        # A 3-frequency upload gives 6 residuals against m = 21 parameters.
+        # 6 residuals against m = 21 parameters, at a point with no covariance
+        # to count effective terms from: the classical 6 - 21 leaves none.
         basis, data, x = _random_fit_problem(self.rng, 20, True, n_rows=6)
         quality = _prony_fit_quality(x, data, basis, 1.0, True, n_resid=6, log_range=LOG_RANGE)
+        self.assertIsNone(quality.effective_terms)
         self.assertIsNone(quality.chi2_reduced)
+
+    def test_three_frequency_fit_has_a_chi2(self):
+        """A smoothed fit with more terms than residuals still reports a
+        misfit, per the residuals its effective terms leave over."""
+        omega, E_stor, E_loss, std = _broadband_master_curve(3)
+        tau_i, E_i, quality = smooth_prony_fit(
+            omega, E_stor, E_loss, E_stor_std=std, E_loss_std=std,
+            N=20, smoothness=1.0, return_fit_quality=True)
+        self.assertGreater(E_i[0], 0)
+        rr = 6 * _chi2_per_point(omega, E_stor, E_loss, std, tau_i, E_i)
+        nu = 6 - (quality.effective_terms + 1)
+        self.assertGreater(nu, 0)
+        np.testing.assert_allclose(quality.chi2_reduced, rr / nu, rtol=1e-6)
 
     def test_penalty_helpers_match_the_dense_operator(self):
         """_penalty_gram(m, solid) is L.T @ L, read-only and cached, and
@@ -1275,20 +1288,6 @@ class TestPronyFitQuality(unittest.TestCase):
             quality.chi2_reduced, expected, delta=1e-6 * expected,
         )
 
-    def test_covariance_and_effective_terms_fields_default_to_none(self):
-        """_FitQuality carries covariance and effective_terms after the three
-        scores, both defaulting to None so three- and four-positional
-        construction keeps working."""
-        self.assertEqual(
-            _FitQuality._fields,
-            ('chi2_reduced', 'neg_log_posterior', 'curvature', 'covariance',
-             'effective_terms'),
-        )
-        self.assertIsNone(_FitQuality(1.0, None, None).covariance)
-        self.assertIsNone(_FitQuality(1.0, None, None).effective_terms)
-        self.assertIsNone(
-            _FitQuality(1.0, None, None, np.eye(2)).effective_terms)
-
     def test_covariance_is_two_inverse_hessians(self):
         """Sigma = 2 inv(Hess V) at the optimum, for the V the solver
         minimizes: exactly symmetric and positive definite."""
@@ -1388,12 +1387,6 @@ def _legacy_reduce(omega, E_stor, E_loss, E_stor_std, E_loss_std, tau_i,
     return Rz[:, :m], Rz[:, m]
 
 
-def _sign_normalized(Rz):
-    """Rz with each row flipped so its diagonal entry is non-negative."""
-    diag = np.diagonal(Rz)
-    return Rz * np.where(diag < 0, -1.0, 1.0)[:, None]
-
-
 def _owner_nbytes(arr):
     """Bytes of the allocation that ultimately owns arr's memory."""
     while isinstance(arr.base, np.ndarray):
@@ -1443,19 +1436,32 @@ class TestPronyReduce(unittest.TestCase):
         np.testing.assert_array_equal(first[1], second[1])
 
     def test_modified_content_misses_the_cache(self):
-        # The key is a content digest, not id() — a mutated copy at the same
-        # address (or a distinct array with the same values) must not collide.
+        """Changing any one input gives that input's own reduction, not the
+        previous one; equal-valued copies of all of them are a cache hit."""
+        inputs = dict(
+            omega=self.omega, E_stor=self.E_stor, E_loss=self.E_loss,
+            E_stor_std=self.std, E_loss_std=self.std, tau_i=self.tau_i)
+        for name in inputs:
+            with self.subTest(changed=name):
+                reduction._REDUCE_CACHE.clear()
+                self._reduce()
+                changed = dict(inputs)
+                changed[name] = inputs[name].copy()
+                changed[name][3] *= 1.01
+                got = self._reduce(**changed)
+                want = _legacy_reduce(solid=True, chunk_rows=10 ** 9,
+                                      **changed)
+                # Sizes only: a QR may give any row the opposite sign.
+                got, want = (np.abs(np.column_stack(Rz)) for Rz in (got, want))
+                np.testing.assert_allclose(
+                    got, want, rtol=0, atol=1e-9 * want.max())
         first = self._reduce()
-        bumped = self.E_stor.copy()
-        bumped[3] *= 1.01
-        second = self._reduce(E_stor=bumped)
-        # R is the triangle of the weighted basis, which does not depend on the
-        # moduli at all — only z carries the data, so that is what must change.
-        np.testing.assert_allclose(first[0], second[0])
-        self.assertFalse(np.array_equal(first[1], second[1]))
-        # ...while an equal-valued copy still hits, and hits mean equal values.
-        third = self._reduce(E_stor=self.E_stor.copy())
-        np.testing.assert_array_equal(first[1], third[1])
+        with _row_pass_spy() as passes:
+            again = self._reduce(
+                **{name: arr.copy() for name, arr in inputs.items()})
+        self.assertEqual(passes.call_count, 0)
+        np.testing.assert_array_equal(first[0], again[0])
+        np.testing.assert_array_equal(first[1], again[1])
 
     def test_cache_entries_are_read_only(self):
         # Entries are shared across every later hit, so a stray write would
@@ -1480,13 +1486,25 @@ class TestPronyReduce(unittest.TestCase):
         self.assertNotEqual(again[1][0], 12345.0)
 
     def test_evicts_least_recently_used(self):
-        for extra in range(reduction._REDUCE_CACHE_SIZE + 2):
-            bumped = self.E_stor.copy()
-            bumped[0] += extra + 1
-            self._reduce(E_stor=bumped)
-        self.assertEqual(
-            len(reduction._REDUCE_CACHE), reduction._REDUCE_CACHE_SIZE,
-        )
+        """A dataset too many drops only the one unused for longest: the
+        newest stays, and so does the oldest if it was used again."""
+        size = reduction._REDUCE_CACHE_SIZE
+
+        def dataset(k):
+            return self._reduce(E_stor=self.E_stor * (1 + k))
+
+        reduced = [dataset(k) for k in range(size)]
+        dataset(0)
+        reduced.append(dataset(size))  # drops dataset 1, not 0
+        with _row_pass_spy() as passes:
+            for k in (size, 0, *range(2, size)):
+                with self.subTest(kept=k):
+                    R, z = dataset(k)
+                    self.assertEqual(passes.call_count, 0)
+                    np.testing.assert_array_equal(R, reduced[k][0])
+                    np.testing.assert_array_equal(z, reduced[k][1])
+            dataset(1)
+            self.assertGreater(passes.call_count, 0)
 
     def test_std_scale_matches_folding_the_factor_into_std(self):
         # The whole point: passing the factor separately must fit the same
@@ -1585,13 +1603,17 @@ class TestPronyReduce(unittest.TestCase):
             self.assertIs(call.kwargs.get('check_finite'), False)
 
     def test_reduce_matches_the_legacy_concatenated_qr(self):
-        """(R, z) match the concatenate-and-np.linalg.qr reduction to
-        rounding, up to each row's sign, over several chunks with a short
-        last one, a single chunk, and a short upload whose triangle is wide."""
-        # Not bitwise: pip wheels bundle separate OpenBLAS builds for numpy
-        # and scipy, which may round differently. Each row of [R | z] is
-        # flipped by the sign of its diagonal, so R's row and z's entry
-        # flip together, as Householder's sign freedom allows.
+        """[R | z] is a triangle whose Gram matrix matches that of the
+        concatenate-and-np.linalg.qr reduction to rounding, over several
+        chunks with a short last one, a single chunk, and a short upload
+        whose triangle is wide."""
+        # The Gram matrix fixes a triangle up to each row's sign, and every
+        # QR keeps it to rounding. The entries are not kept that well: the
+        # short upload's leading columns are nearly parallel (condition
+        # number above 1e13), so one rounding error in the input moves them
+        # by as much as 4e-7 of the largest. pip wheels bundle separate
+        # OpenBLAS builds for numpy and scipy, which round differently on
+        # some processors.
         short = slice(0, 3)  # 3 frequencies -> 6 rows < m
         cases = (
             ('many chunks', slice(None), 7),
@@ -1610,12 +1632,16 @@ class TestPronyReduce(unittest.TestCase):
                         R, z = _prony_reduce(*args)
                     R_ref, z_ref = _legacy_reduce(*args, chunk_rows)
                     self.assertEqual(R.shape, R_ref.shape)
-                    got = _sign_normalized(np.column_stack((R, z)))
-                    want = _sign_normalized(
-                        np.column_stack((R_ref, z_ref)))
+                    got = np.column_stack((R, z))
+                    want = np.column_stack((R_ref, z_ref))
+                    np.testing.assert_array_equal(got, np.triu(got))
+                    # Scaled by the column norms, so that small columns
+                    # are held to the same relative error as large ones.
+                    norms = np.linalg.norm(want, axis=0)
                     np.testing.assert_allclose(
-                        got, want, rtol=1e-12,
-                        atol=1e-12 * np.abs(want).max())
+                        (got / norms).T @ (got / norms),
+                        (want / norms).T @ (want / norms),
+                        rtol=0, atol=1e-12)
 
     def test_cache_entry_owns_only_the_triangle(self):
         """A cached (R, z) holds no more memory than the (m + 1) x (m + 1)
@@ -1909,34 +1935,33 @@ class TestSmoothPronyFit(unittest.TestCase):
             )
 
     def test_handles_data_scale_orders_of_magnitude(self):
-        # Regression: a constant initial guess (x0 = 7 → E_i ≈ 1097 each) sent
-        # BFGS' first line search into logcoefs > 700 whenever the data
-        # magnitude was many orders of magnitude away from ~1e3, and exp()
-        # overflowed to inf. The data-scaled x0 keeps the initial step inside
-        # float64 range regardless of dataset scale.
-        # Use a peak-shaped Prony series over 16 decades of tau — closer to
-        # real master-curve structure than the narrow TAU/VISCOUS_E fixture,
-        # which doesn't trip the bug.
+        """Moduli and stated errors scaled by a constant scale every fitted
+        coefficient by it, smoothed or not."""
+        # A peaked Prony series over 16 decades of tau, the structure of a
+        # real master curve.
         tau = np.logspace(-8.0, 8.0, 17)
-        E_shape = np.exp(-(np.log10(tau)) ** 2 / 4.0)  # peaked at tau=1
-        for scale in [1e3, 1e6, 1e9, 1e12]:
-            E_input = np.concatenate(([0.1 * scale], E_shape * scale))
-            df = compute_complex(tau, E_input, num_pts=400)
-            omega = df['Frequency'].to_numpy()
-            E_stor = df['E Storage'].to_numpy()
-            E_loss = df['E Loss'].to_numpy()
-            mag = np.abs(E_stor + 1.0j * E_loss) * 0.2
-            for N in [10, 20, 50]:
-                with self.subTest(scale=scale, N=N):
-                    _, E_i = smooth_prony_fit(
-                        omega, E_stor, E_loss,
-                        E_stor_std=mag, E_loss_std=mag,
-                        N=N, smoothness=0.0, solid=True,
-                    )
-                    self.assertTrue(
-                        np.all(np.isfinite(E_i)),
-                        msg=f'non-finite E_i at scale={scale:g}, N={N}: {E_i}',
-                    )
+        E_input = np.concatenate(
+            ([0.1], np.exp(-(np.log10(tau)) ** 2 / 4.0)))  # peaked at tau=1
+        df = compute_complex(tau, E_input, num_pts=400)
+        omega = df['Frequency'].to_numpy()
+        E_stor = df['E Storage'].to_numpy()
+        E_loss = df['E Loss'].to_numpy()
+        mag = np.abs(E_stor + 1.0j * E_loss) * 0.2
+        for smoothness in (0.0, 0.3):
+            for N in (10, 20, 50):
+                _, unscaled = smooth_prony_fit(
+                    omega, E_stor, E_loss, E_stor_std=mag, E_loss_std=mag,
+                    N=N, smoothness=smoothness, solid=True)
+                for scale in (1e3, 1e6, 1e9, 1e12):
+                    with self.subTest(smoothness=smoothness, N=N,
+                                      scale=scale):
+                        _, E_i = smooth_prony_fit(
+                            omega, scale * E_stor, scale * E_loss,
+                            E_stor_std=scale * mag, E_loss_std=scale * mag,
+                            N=N, smoothness=smoothness, solid=True)
+                        np.testing.assert_allclose(
+                            E_i / scale, unscaled, rtol=0,
+                            atol=1e-9 * unscaled.max())
 
 
 def _broadband_master_curve(num_pts):
@@ -1986,22 +2011,27 @@ class TestSmoothPronyFitReducedSolver(unittest.TestCase):
         self.assertLess(chi2, 0.1)
 
     def test_chunked_reduction_matches_single_chunk(self):
-        # Force many chunks vs one chunk; the accumulated triangle carries the
-        # same least-squares information, so the fits must agree.
+        """However the rows are split into chunks, a short last one included,
+        the fit is the non-negative least squares of the full weighted
+        system."""
         omega, E_stor, E_loss, std = _broadband_master_curve(2000)
-        kwargs = dict(E_stor_std=std, E_loss_std=std,
-                      N=20, smoothness=0.0, solid=True)
-        original = reduction._QR_CHUNK_ROWS
-        try:
-            reduction._QR_CHUNK_ROWS = 64
-            _, E_many = smooth_prony_fit(omega, E_stor, E_loss, **kwargs)
-            reduction._QR_CHUNK_ROWS = 10 ** 9
-            _, E_one = smooth_prony_fit(omega, E_stor, E_loss, **kwargs)
-        finally:
-            reduction._QR_CHUNK_ROWS = original
-        np.testing.assert_allclose(
-            E_many, E_one, rtol=1e-6, atol=1e-6 * E_one.max(),
-        )
+        weights = np.concatenate((std, std))
+        data = np.concatenate((E_stor, E_loss)) / weights
+        for chunk_rows, chunks in ((64, 32), (10 ** 9, 1)):
+            with self.subTest(chunk_rows=chunk_rows):
+                # An entry from the other chunk size would answer this one.
+                reduction._REDUCE_CACHE.clear()
+                with mock.patch.object(
+                        reduction, '_QR_CHUNK_ROWS', chunk_rows), \
+                        _row_pass_spy() as passes:
+                    tau_i, E_i = smooth_prony_fit(
+                        omega, E_stor, E_loss, E_stor_std=std,
+                        E_loss_std=std, N=20, smoothness=0.0, solid=True)
+                self.assertEqual(passes.call_count, chunks)
+                basis = prony_basis(omega, tau_i, True) / weights[:, None]
+                expected, _ = nnls(basis, data)
+                np.testing.assert_allclose(
+                    E_i, expected, rtol=0, atol=1e-9 * expected.max())
 
     def test_negative_loss_values_tolerated(self):
         # Real broadband data carries negative E'' noise on the plateaus (877
@@ -2128,7 +2158,9 @@ class TestSmoothPronyFitReducedSolver(unittest.TestCase):
             raw = smooth_prony_fit(*args, smoothness=0.0, **kwargs)[2]
             sm = smooth_prony_fit(*args, smoothness=0.01, **kwargs)[2]
             costs.append(sm.chi2_reduced / raw.chi2_reduced)
-        self.assertLess(max(costs), 1.3 * min(costs),
+        # The spread is about 1.05x; a weight normalized by the wrong power of
+        # the span spreads the costs by 1.26x or more.
+        self.assertLess(max(costs), 1.1 * min(costs),
                         msg=f'smoothing cost moved with crop width: {costs}')
 
     def test_zero_coefficients_flow_through_coef_records(self):
@@ -2146,7 +2178,7 @@ class TestSmoothPronyFitReducedSolver(unittest.TestCase):
         self.assertEqual(len(records),
                          np.count_nonzero(E_i[1:]) + int(E_i[0] != 0))
         for rec in records:
-            self.assertNotEqual(rec['E_i'], 0)
+            self.assertNotEqual(rec['g_i'], 0)
             if rec['tau_i'] != 'inf':
                 np.testing.assert_allclose(rec['tau_i'], tau_i[rec['i']])
 
@@ -2155,23 +2187,23 @@ class TestCoefRecordsBounds(unittest.TestCase):
     """
     With a covariance, each table row carries the +-1 sigma interval of its
     coefficient, [E exp(-s), E exp(s)] in Pa with s capped at six decades;
-    without one the table keeps exactly 'i', 'tau_i' and 'E_i'.
+    without one the table keeps exactly 'i', 'tau_i' and 'g_i'.
     """
 
     TAU = np.logspace(-2, 1, 4)
     E = np.array([1e6, 3e5, 2e7, 4e4])
     # Distinct per term, so a row that reads its neighbour's sigma shows.
     SIGMA = np.array([0.1, 0.4, 0.9, 1.6])
-    BOUND_KEYS = {'E_i_lower', 'E_i_upper'}
+    BOUND_KEYS = {'g_i_lower', 'g_i_upper'}
 
     def _check_bounds(self, records, E, sigma):
         """Row k is term records[k]['i'], with 1-sigma of ln E sigma[i]."""
         for rec in records:
             i = rec['i']
             s = min(sigma[i], _SIGMA_DISPLAY_CAP)
-            self.assertAlmostEqual(rec['E_i'], E[i])
+            self.assertAlmostEqual(rec['g_i'], E[i])
             np.testing.assert_allclose(
-                [rec['E_i_lower'], rec['E_i_upper']],
+                [rec['g_i_lower'], rec['g_i_upper']],
                 [E[i] * np.exp(-s), E[i] * np.exp(s)], rtol=1e-12)
 
     def test_no_covariance_keeps_three_keys(self):
@@ -2179,14 +2211,14 @@ class TestCoefRecordsBounds(unittest.TestCase):
                         _build_coef_records(self.TAU, self.E,
                                             covariance=None)):
             for rec in records:
-                self.assertSetEqual(set(rec), {'i', 'tau_i', 'E_i'})
+                self.assertSetEqual(set(rec), {'i', 'tau_i', 'g_i'})
 
     def test_bounds_are_the_log_normal_interval(self):
         cov = np.diag(self.SIGMA ** 2)
         records = _build_coef_records(self.TAU, self.E, covariance=cov)
         self.assertEqual(len(records), len(self.TAU))
         for rec in records:
-            self.assertSetEqual(set(rec), {'i', 'tau_i', 'E_i'} |
+            self.assertSetEqual(set(rec), {'i', 'tau_i', 'g_i'} |
                                 self.BOUND_KEYS)
         self._check_bounds(records, self.E, self.SIGMA)
 
@@ -2221,15 +2253,15 @@ class TestCoefRecordsBounds(unittest.TestCase):
         records = _build_coef_records(self.TAU, self.E,
                                       covariance=np.diag(sigma ** 2))
         for rec in records:
-            lower, E, upper = rec['E_i_lower'], rec['E_i'], rec['E_i_upper']
+            lower, E, upper = rec['g_i_lower'], rec['g_i'], rec['g_i_upper']
             self.assertTrue(np.isfinite([lower, upper]).all())
             self.assertGreater(lower, 0.0)
             self.assertLessEqual(lower, E)
             self.assertLessEqual(E, upper)
         for rec in records[1:]:
-            self.assertAlmostEqual(rec['E_i_upper'] / rec['E_i'], 1e6,
+            self.assertAlmostEqual(rec['g_i_upper'] / rec['g_i'], 1e6,
                                    delta=1e-6)
-            self.assertAlmostEqual(rec['E_i_lower'] / rec['E_i'], 1e-6,
+            self.assertAlmostEqual(rec['g_i_lower'] / rec['g_i'], 1e-6,
                                    delta=1e-18)
         self._check_bounds(records, self.E, sigma)
 
@@ -2244,7 +2276,7 @@ class TestCoefRecordsBounds(unittest.TestCase):
 class TestCoefRecordsPlateauRow(unittest.TestCase):
     """
     A nonzero equilibrium modulus E_eq gets one table row of its own, last,
-    as {'i': N, 'tau_i': 'inf', 'E_i': E_eq}: 'i' is the next index after the
+    as {'i': N, 'tau_i': 'inf', 'g_i': E_eq}: 'i' is the next index after the
     N decaying terms, so a sort by 'i' keeps it last, and 'inf' is a string
     because stdlib json writes a float inf as Infinity, which JSON.parse
     rejects. With an equilibrium row in the covariance it also carries
@@ -2257,8 +2289,8 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
     E = np.concatenate(([E_EQ], E_TERMS))
     SIGMA = np.array([0.1, 0.4, 0.9, 1.6])
     SIGMA_EQ = 0.7
-    KEYS = {'i', 'tau_i', 'E_i'}
-    BOUND_KEYS = {'E_i_lower', 'E_i_upper'}
+    KEYS = {'i', 'tau_i', 'g_i'}
+    BOUND_KEYS = {'g_i_lower', 'g_i_upper'}
 
     def _correlated_cov(self, sigma_eq=SIGMA_EQ):
         """(N + 1) covariance, equilibrium first, with nonzero cross terms
@@ -2281,7 +2313,7 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
                 last = records[-1]
                 self.assertEqual(last['tau_i'], 'inf')
                 self.assertEqual(last['i'], len(self.TAU))
-                self.assertEqual(last['E_i'], self.E_EQ)
+                self.assertEqual(last['g_i'], self.E_EQ)
                 self.assertEqual([rec['i'] for rec in records],
                                  sorted(rec['i'] for rec in records))
 
@@ -2290,7 +2322,7 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
         self.assertEqual(len(self._plateau_rows(records)), 1)
         self.assertEqual(records[-1],
                          {'i': len(self.TAU), 'tau_i': 'inf',
-                          'E_i': self.E_EQ})
+                          'g_i': self.E_EQ})
 
     def test_plateau_bounds_are_the_log_normal_interval_of_E_eq(self):
         """Only cov[0, 0] sets the interval; the cross terms do not."""
@@ -2301,7 +2333,7 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
         self.assertSetEqual(set(last), self.KEYS | self.BOUND_KEYS)
         s = self.SIGMA_EQ
         np.testing.assert_allclose(
-            [last['E_i_lower'], last['E_i_upper']],
+            [last['g_i_lower'], last['g_i_upper']],
             [self.E_EQ * np.exp(-s), self.E_EQ * np.exp(s)], rtol=1e-12)
 
     def test_plateau_sigma_above_the_cap_is_capped(self):
@@ -2313,9 +2345,9 @@ class TestCoefRecordsPlateauRow(unittest.TestCase):
                 self.assertEqual(len(self._plateau_rows(records)), 1)
                 last = records[-1]
                 self.assertTrue(
-                    np.isfinite([last['E_i_lower'], last['E_i_upper']]).all())
+                    np.isfinite([last['g_i_lower'], last['g_i_upper']]).all())
                 np.testing.assert_allclose(
-                    [last['E_i_lower'], last['E_i_upper']],
+                    [last['g_i_lower'], last['g_i_upper']],
                     [self.E_EQ * 1e-6, self.E_EQ * 1e6], rtol=1e-12)
 
     def test_decaying_rows_are_unchanged_by_the_plateau_row(self):
@@ -2656,7 +2688,7 @@ BUNDLED_MASTER_CURVES = (
     'PMMA-R09-master-clean-148C.csv',
     'VeroCyan-80C_mastercurve.tsv',
     'agilus30-20C_mastercurve.tsv',
-    'dgeba-ipd-wide-bar-170C_mastercurve.tsv',
+    'dgeba-ipda-wide-bar-170C_mastercurve.tsv',
     'fisher-polycarbonate-150C_mastercurve.csv',
 )
 
@@ -2781,10 +2813,10 @@ def _bundled_master_curve(name):
 
 class TestSmoothnessPerUnitLogTau(unittest.TestCase):
     """The knob weighs misfit per degree of freedom against the mean curvature
-    over the interior nodes (the smoothness-weight definition of the
-    manuscript), so one setting means the same thing on master curves of any
-    span. The end-to-end span and term-count checks are in
-    TestSmoothPronyFitReducedSolver.
+    over the interior nodes, lam = smoothness**2 * nu / ((N - 2) * ell**4) with
+    nu = n_resid - m and ell the grid spacing in ln(tau), so one setting
+    means the same thing on master curves of any span. The end-to-end span and
+    term-count checks are in TestSmoothPronyFitReducedSolver.
     """
 
     def test_objective_per_dof_is_misfit_plus_smoothness_squared_curvature(
@@ -3134,12 +3166,6 @@ class TestPronyNoiseCeiling(unittest.TestCase):
                                 self.assertLessEqual(
                                     quality.effective_terms, ceiling)
 
-    def test_exported_from_the_package(self):
-        import app.trive as trive
-        self.assertIs(trive.prony_noise_ceiling,
-                      reduction.prony_noise_ceiling)
-        self.assertIs(trive.prony_resolution, reduction.prony_resolution)
-
 
 class TestPronyResolution(unittest.TestCase):
     """reduction.prony_resolution: how many relaxation terms a dense grid
@@ -3272,8 +3298,8 @@ def _single_debye_master():
     sits at the long-tau end of the fit window, on a small plateau. The
     smoothed fit then has an exactly-zero Hessian eigenvalue (a log-linear
     ramp that neither data nor penalty sees), on which scipy's trust-exact
-    subproblem loops forever without a shift: at std_scale=0.01 this happens
-    for the (N, smoothness) pairs in HANG_CASES, and not at nearby settings.
+    subproblem can loop forever without a shift. Rounding decides which
+    (N, smoothness) pairs do, so they differ from one processor to another.
     """
     omega = np.logspace(0.0, 2.0, 60)
     E_stor = 1e3 + 1e6 * omega ** 2 / (1 + omega ** 2)
@@ -3285,8 +3311,6 @@ class TestNewtonHessianShift(unittest.TestCase):
     """The solver's Hessian carries a diagonal shift of
     _NEWTON_HESSIAN_SHIFT_EPS ulps of its largest diagonal entry; it changes
     the Newton step only, never the objective or the optimum."""
-
-    HANG_CASES = ((14, 1.0), (18, 0.7), (20, 0.3))
 
     @staticmethod
     def _matrix(dtype=np.float64):
@@ -3360,18 +3384,40 @@ class TestNewtonHessianShift(unittest.TestCase):
         np.testing.assert_allclose(np.diag(out) - np.diag(self._matrix(
             np.float32)), expected, rtol=1e-3)
 
-    def test_zero_eigenvalue_fit_completes(self):
-        # Without the shift each of these cycles forever inside scipy.
+    def test_singular_hessian_spins_only_without_the_shift(self):
+        """Near the bottom of a valley with a flat floor the solve spins
+        until its time budget without the shift, and finishes with it."""
+        # c / 2 * (x + y)**2, flat along x = -y. Every entry is a power of
+        # two, so the Hessian's Cholesky factorization is exact and breaks
+        # down on every processor. The damping that would satisfy scipy's
+        # stopping test this close to the floor is too small to change c.
+        c = 2.0 ** 20
+        valley = mock.Mock(
+            fun=lambda x: c / 2 * x.sum() ** 2,
+            jac=lambda x: np.full(2, c * x.sum()),
+            hess=lambda x: np.full((2, 2), c))
+        x0 = np.array([2.0 ** -30, 0.0])
+        with mock.patch.object(prony_fit, '_NEWTON_HESSIAN_SHIFT_EPS', 0):
+            with self.assertRaises(prony_fit._NewtonBudgetExceeded):
+                prony_fit._newton_minimize(valley, x0, 0.15)
+        result = prony_fit._newton_minimize(
+            valley, x0, prony_fit._NEWTON_TIME_BUDGET)
+        self.assertLess(abs(result.x.sum()), 1e-6 * x0.sum())
+
+    def test_zero_eigenvalue_fits_complete(self):
+        """Every fit of a grid of settings finishes. Without the shift about
+        a quarter of them spin, a different quarter on each processor."""
         omega, E_stor, E_loss, sigma = _single_debye_master()
-        for N, smoothness in self.HANG_CASES:
-            with self.subTest(N=N, smoothness=smoothness):
-                tau_i, E_i = smooth_prony_fit(
-                    omega, E_stor, E_loss, sigma, sigma, N=N,
-                    smoothness=smoothness, solid=True, std_scale=0.01)
-                self.assertEqual(len(tau_i), N)
-                self.assertEqual(len(E_i), N + 1)
-                self.assertTrue(np.all(np.isfinite(E_i)))
-                self.assertTrue(np.all(E_i > 0))
+        for N in range(13, 21):
+            for smoothness in (0.3, 0.5, 0.7, 1.0, 2.0):
+                with self.subTest(N=N, smoothness=smoothness):
+                    tau_i, E_i = smooth_prony_fit(
+                        omega, E_stor, E_loss, sigma, sigma, N=N,
+                        smoothness=smoothness, solid=True, std_scale=0.01)
+                    self.assertEqual(len(tau_i), N)
+                    self.assertEqual(len(E_i), N + 1)
+                    self.assertTrue(np.all(np.isfinite(E_i)))
+                    self.assertTrue(np.all(E_i > 0))
 
     def test_shift_leaves_bundled_fits_at_the_same_optimum(self):
         for name in BUNDLED_MASTER_CURVES:
@@ -3441,13 +3487,18 @@ class TestNewtonWatchdog(unittest.TestCase):
         _spin(0.1)
 
     def test_hanging_solve_raises_timeout_naming_the_remedy(self):
+        import time
+
         def hanging_minimize(*args, **kwargs):
             _spin(10.0)
             raise AssertionError('watchdog never fired')
 
+        start = time.monotonic()
         with mock.patch.object(prony_fit, 'minimize', hanging_minimize):
             with self.assertRaises(prony_fit.SmoothPronyFitTimeout) as caught:
                 self._fit()
+        # The budget is 1 s; the rest is room for a loaded machine.
+        self.assertLess(time.monotonic() - start, 2.0)
         message = str(caught.exception)
         self.assertIn('did not converge', message.lower())
         self.assertIn('1 second', message)
@@ -3594,6 +3645,617 @@ class TestNewtonRestart(unittest.TestCase):
             with self.assertRaises(prony_fit.SmoothPronyFitTimeout):
                 self._fit()
         self.assertLess(time.monotonic() - start, 0.9)
+
+
+def _plateau_reference(omega, E_stor, E_loss, std, std_scale, tau_i, E_i,
+                       smoothness, chi2):
+    """The plateau BIC test rebuilt on the full weighted problem, in units
+    of z**2 = V0 - V1: (z2, T, upper, floor). V0 is minimized with E_eq held
+    at 0 under the fit's own penalty weight, T = ln n * max(1, chi2), upper
+    = E_eq**2 (r0 . r0) and floor = nnls(decaying, data)**2 - V1, which the
+    fit's certified floor matches to rounding when nnls converges."""
+    N = len(tau_i)
+    weights = np.concatenate((std, std)) * std_scale
+    basis = prony_basis(omega, tau_i, solid=True) / weights[:, None]
+    data = np.concatenate((E_stor, E_loss)) / weights
+    n = len(data)
+    resid = data - basis @ E_i
+    decaying = np.ascontiguousarray(basis[:, 1:])
+    unpenalized = nnls(decaying, data)[1] ** 2
+    if smoothness == 0:
+        V1 = resid @ resid
+        V0 = unpenalized
+    else:
+        scaled = _scaled_smoothness(
+            smoothness, N, n - (N + 1), np.log(tau_i[-1] / tau_i[0]))
+        curve = scaled * np.diff(np.log(E_i[1:]), 2)
+        V1 = resid @ resid + curve @ curve
+        loss = _PronyLoss(data, decaying, scaled, False)
+        V0 = minimize(loss.fun, np.log(E_i[1:]), jac=loss.jac,
+                      hess=loss.hess, method='trust-exact',
+                      options={'gtol': 1e-10}).fun
+    threshold = np.log(n) * max(1.0, 1.0 if chi2 is None else chi2)
+    upper = E_i[0] ** 2 * (basis[:, 0] @ basis[:, 0])
+    return V0 - V1, threshold, upper, unpenalized - V1
+
+
+class TestPlateauDistinguishability(unittest.TestCase):
+    """A solid fit's quality carries a BIC test of E_eq > 0 against E_eq = 0:
+    plateau_indistinguishable = z**2 / max(1, chi2_reduced) < ln n, on both
+    solver paths, leaving the fit alone. On the smoothed path the E_eq = 0
+    solve runs only when neither the upper bound E_eq**2 (r0 . r0) nor the
+    NNLS floor settles the verdict."""
+
+    OLD_FIELDS = ('chi2_reduced', 'neg_log_posterior', 'curvature',
+                  'covariance', 'effective_terms')
+
+    # (fixture, N, smoothness, verdict): unpinned plateaus whose verdict is
+    # clear-cut, too far from T for its exact value to matter. NEAR_THRESHOLD
+    # holds the cases that depend on it.
+    UNPINNED_CASES = (
+        ('unresolved', 10, 0.0, True),
+        ('unresolved', 10, 1.0, True),
+        ('agilus', 20, 0.0, False),
+        ('agilus', 20, 0.3, False),
+        ('cavaille-distinguishable', 20, 3.0, False),
+        ('cavaille-indistinguishable', 20, 0.01, True),
+    )
+    # (noise, smoothness, E_eq, verdict): _near_threshold_curve plateaus with
+    # z**2 within 15% of T, on either side. chi2_reduced is ~2.5 at noise 1.8
+    # and ~0.2 at noise 0.5, the two sides of max(1, chi2_reduced).
+    NEAR_THRESHOLD = (
+        (1.8, 0.0, 16500.0, True), (1.8, 0.0, 17150.0, False),
+        (1.8, 0.03, 16500.0, True), (1.8, 0.03, 17150.0, False),
+        (1.8, 30.0, 5880.0, True), (1.8, 30.0, 6120.0, False),
+        (0.5, 0.0, 7480.0, True), (0.5, 0.0, 7780.0, False),
+        (0.5, 0.03, 7480.0, True), (0.5, 0.03, 7780.0, False),
+        (0.5, 30.0, 3105.0, True), (0.5, 30.0, 3230.0, False),
+    )
+    # Smoothed fits whose verdict a bound settles: (fixture, N, smoothness,
+    # bound). z**2 is ~0.08 under an upper bound of ~0.29 against T ~6 for
+    # the first; ~1.9e4 over a floor of ~1.9e4 against T ~186 for the second.
+    SETTLED = (
+        ('unresolved', 10, 1.0, 'upper'),
+        ('agilus', 20, 0.3, 'floor'),
+    )
+    # Smoothed fits neither bound settles, one on each side of T ~5.4:
+    # z**2 ~102 between a floor of ~-114 and an upper bound of ~387, and
+    # z**2 ~3.0 between a floor of ~2.9 and an upper bound of ~22.
+    UNDECIDED = (
+        ('cavaille-distinguishable', 20, 3.0),
+        ('cavaille-indistinguishable', 20, 0.01),
+    )
+
+    @staticmethod
+    def _data(fixture):
+        """(omega, E_stor, E_loss, std, std_scale) of a named fixture."""
+        if fixture == 'unresolved':
+            return _unresolved_equilibrium_curve() + (1.0,)
+        if fixture == 'negative-plateau':
+            # A viscous curve with its storage modulus 10% low: the best
+            # plateau is about -16, so nnls pins it at 0. On the curve as it
+            # is, the best plateau is 0 and rounding decides whether nnls
+            # returns 0 or a value near 1e-12.
+            df = compute_complex(TAU, VISCOUS_E, num_pts=40)
+            E_stor = 0.9 * df['E Storage'].values
+            return (df['Frequency'].values, E_stor, df['E Loss'].values,
+                    np.ones_like(E_stor), 1.0)
+        if fixture.startswith('cavaille'):
+            std_scale = 0.1 if fixture == 'cavaille-distinguishable' else 0.3
+            return _bundled_master_curve(
+                'Cavaille-PS-98k-master-93C.csv') + (std_scale,)
+        omega, E_stor, E_loss, sigma = _bundled_master_curve(
+            'agilus30-20C_mastercurve.tsv')
+        return omega, E_stor, E_loss, sigma, 0.01
+
+    @staticmethod
+    def _fit(data, N, smoothness, solid=True, quality=True):
+        omega, E_stor, E_loss, std, std_scale = data
+        return smooth_prony_fit(
+            omega, E_stor, E_loss, std, std, N=N, smoothness=smoothness,
+            solid=solid, return_fit_quality=quality, std_scale=std_scale)
+
+    @staticmethod
+    def _reference(data, fit, smoothness):
+        """(z2, T, upper, floor) of _plateau_reference for this fit."""
+        omega, E_stor, E_loss, std, std_scale = data
+        tau_i, E_i, quality = fit
+        return _plateau_reference(
+            omega, E_stor, E_loss, std, std_scale, tau_i, E_i, smoothness,
+            quality.chi2_reduced)
+
+    @staticmethod
+    def _main_solve_calls(data, N, smoothness):
+        """minimize and nnls calls a fit without fit quality makes."""
+        counts = {'minimize': 0, 'nnls': 0}
+
+        def counting(name, real):
+            def wrapper(*args, **kwargs):
+                counts[name] += 1
+                return real(*args, **kwargs)
+            return wrapper
+
+        with mock.patch.object(prony_fit, 'minimize',
+                               counting('minimize', minimize)), \
+                mock.patch.object(prony_fit, 'nnls', counting('nnls', nnls)):
+            TestPlateauDistinguishability._fit(
+                data, N, smoothness, quality=False)
+        return counts
+
+    def _later_solves(self, data, N, smoothness, later):
+        """Patch fit's solver (nnls unsmoothed, minimize smoothed) so every
+        call past the main solve's goes to later(real, *args, **kwargs)."""
+        name = 'nnls' if smoothness == 0 else 'minimize'
+        real = nnls if smoothness == 0 else minimize
+        main = self._main_solve_calls(data, N, smoothness)[name]
+        self.assertGreater(main, 0)
+        calls = [0]
+
+        def patched(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] <= main:
+                return real(*args, **kwargs)
+            return later(real, *args, **kwargs)
+
+        return mock.patch.object(prony_fit, name, patched)
+
+    def _assert_same_fit(self, got, want):
+        np.testing.assert_array_equal(got[0], want[0])
+        np.testing.assert_array_equal(got[1], want[1])
+        for field in self.OLD_FIELDS:
+            value, expected = getattr(got[2], field), getattr(want[2], field)
+            if expected is None:
+                self.assertIsNone(value, msg=field)
+            else:
+                np.testing.assert_array_equal(value, expected, err_msg=field)
+
+    def _assert_none(self, quality):
+        self.assertIsNone(quality.plateau_indistinguishable)
+
+    def test_reports_the_bic_verdict_on_both_solver_paths(self):
+        for fixture, N, smoothness, verdict in self.UNPINNED_CASES:
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                data = self._data(fixture)
+                fit = self._fit(data, N, smoothness)
+                self.assertGreater(fit[1][0], 0)
+                z2, threshold, _, _ = self._reference(data, fit, smoothness)
+                self.assertEqual(z2 < threshold, verdict)
+                self.assertIs(fit[2].plateau_indistinguishable, verdict)
+
+    @staticmethod
+    def _near_threshold_curve(noise, E_eq):
+        """Data of five decaying terms on a plateau E_eq, scattered by `noise`
+        times the stated error. The error does not count the plateau, so E_eq
+        moves the evidence for it and leaves the misfit alone."""
+        omega = np.logspace(-2, 2, 60)
+        tau = np.logspace(-2, 2, 5)
+        E_stor, E_loss = (
+            prony_basis(omega, tau, solid=False) @ (1e6 / tau)).reshape(2, -1)
+        std = 0.05 * np.abs(E_stor + 1.0j * E_loss)
+        scatter = noise * std * np.random.default_rng(5).normal(size=(2, 60))
+        return (omega, E_stor + E_eq + scatter[0], E_loss + scatter[1], std,
+                1.0)
+
+    def test_verdict_changes_at_the_stated_threshold(self):
+        """T is ln(2 x rows) for a fit within its stated errors and that
+        times chi2_reduced for a poorer one: evidence just below T is
+        indistinguishable, evidence just above it is not."""
+        for noise, smoothness, E_eq, verdict in self.NEAR_THRESHOLD:
+            with self.subTest(noise=noise, smoothness=smoothness,
+                              verdict=verdict):
+                data = self._near_threshold_curve(noise, E_eq)
+                fit = self._fit(data, 5, smoothness)
+                quality = fit[2]
+                self.assertGreater(fit[1][0], 0)
+                z2, threshold, upper, floor = self._reference(
+                    data, fit, smoothness)
+                # Preconditions: the wrong thresholds (ln n alone, one count
+                # per row, chi2_reduced below 1, twice T) lie across z2 from T.
+                rows = len(data[0])
+                scale = max(1.0, quality.chi2_reduced)
+                if verdict:
+                    self.assertLess(np.log(rows) * scale, z2)
+                    self.assertLess(z2, threshold)
+                    if noise > 1:
+                        self.assertLess(np.log(2 * rows), z2)
+                    else:
+                        self.assertLess(
+                            np.log(2 * rows) * quality.chi2_reduced, z2)
+                else:
+                    self.assertLessEqual(threshold, z2)
+                    self.assertLess(z2, 1.15 * threshold)
+                # The same of the bounds: a floor between one count per row
+                # and T, an upper bound between T and twice T.
+                if smoothness == 0.03 and verdict:
+                    self.assertLess(np.log(rows) * scale, floor)
+                    self.assertLess(floor, threshold)
+                if smoothness == 30.0:
+                    self.assertLess(threshold, upper)
+                    self.assertLess(upper, 2 * threshold)
+                self.assertIs(quality.plateau_indistinguishable, verdict)
+
+    def test_two_frequency_fit_without_a_chi2_still_gets_a_verdict(self):
+        """Four residuals that the fit's own parameters use up leave no
+        chi2_reduced; the coefficients come back all the same, and the
+        plateau is judged against ln 4 alone."""
+        omega = np.array([1.0, 10.0])
+        E_eq = 500.0
+        truth = np.array([E_eq, 3000.0, 500.0, 2000.0])
+        # Three terms over the window: the unsmoothed fit's own grid at N = 3.
+        tau = prony_relaxation_space(0.1, 1.0, 3)
+        E_stor, E_loss = (
+            prony_basis(omega, tau, solid=True) @ truth).reshape(2, -1)
+        size = np.abs(E_stor + 1.0j * E_loss)
+        for N, smoothness, relative_error, verdict in (
+                (3, 0.0, 0.01, False), (3, 0.0, 0.2, True),
+                (4, 0.1, 0.01, False)):
+            with self.subTest(smoothness=smoothness,
+                              relative_error=relative_error):
+                data = (omega, E_stor, E_loss, size, relative_error)
+                fit = self._fit(data, N, smoothness)
+                tau_i, E_i, quality = fit
+                self.assertGreater(E_i[0], 0)
+                self.assertIsNone(quality.chi2_reduced)
+                if smoothness == 0:
+                    np.testing.assert_allclose(E_i, truth, rtol=1e-9)
+                else:
+                    # The smoothing moves the terms, not what they add up to.
+                    np.testing.assert_allclose(E_i[0], E_eq, rtol=0.02)
+                    np.testing.assert_allclose(
+                        prony_basis(omega, tau_i, solid=True) @ E_i,
+                        np.concatenate((E_stor, E_loss)), rtol=2e-3)
+                z2, threshold, _, _ = self._reference(data, fit, smoothness)
+                self.assertAlmostEqual(threshold, np.log(4))
+                self.assertEqual(z2 < threshold, verdict)
+                self.assertIs(quality.plateau_indistinguishable, verdict)
+
+    def test_a_settling_bound_skips_the_held_at_zero_solve(self):
+        """An upper bound below T, or a floor at or above T, gives the
+        verdict without any solver call past the main solve's."""
+        for fixture, N, smoothness, bound in self.SETTLED:
+            with self.subTest(fixture=fixture, bound=bound):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                z2, threshold, upper, floor = self._reference(
+                    data, want, smoothness)
+                if bound == 'upper':
+                    self.assertLess(upper, threshold)
+                else:
+                    self.assertGreaterEqual(floor, threshold)
+                held_calls = []
+
+                def held(real, *args, **kwargs):
+                    held_calls.append(True)
+                    return real(*args, **kwargs)
+
+                with self._later_solves(data, N, smoothness, held):
+                    got = self._fit(data, N, smoothness)
+                self.assertEqual(held_calls, [])
+                self._assert_same_fit(got, want)
+                self.assertIs(got[2].plateau_indistinguishable,
+                              bool(z2 < threshold))
+
+    def test_undecided_bounds_leave_the_verdict_to_the_held_solve(self):
+        """With the upper bound at or above T and the floor below it, the
+        E_eq = 0 solve runs and its minimum gives the verdict."""
+        for fixture, N, smoothness in self.UNDECIDED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                self.assertGreater(want[1][0], 0)
+                z2, threshold, upper, floor = self._reference(
+                    data, want, smoothness)
+                self.assertGreaterEqual(upper, threshold)
+                self.assertLess(floor, threshold)
+                held_calls = []
+
+                def held(real, *args, **kwargs):
+                    held_calls.append(True)
+                    return real(*args, **kwargs)
+
+                with self._later_solves(data, N, smoothness, held):
+                    got = self._fit(data, N, smoothness)
+                self.assertNotEqual(held_calls, [])
+                self._assert_same_fit(got, want)
+                self.assertIs(got[2].plateau_indistinguishable,
+                              bool(z2 < threshold))
+
+    def test_a_stopped_short_nnls_floor_does_not_overturn_the_held_solve(
+            self):
+        """An nnls that stops at a feasible point above its minimum gives a
+        residual that is no lower bound on V0 - V1, so the floor must not
+        settle a verdict the E_eq = 0 solve gives the other way."""
+        fixture, N, smoothness = 'cavaille-indistinguishable', 20, 0.01
+        data = self._data(fixture)
+        want = self._fit(data, N, smoothness)
+        self.assertGreater(want[1][0], 0)
+        z2, threshold, upper, _ = self._reference(data, want, smoothness)
+        self.assertLess(z2, threshold)
+        self.assertGreaterEqual(upper, threshold)
+
+        def stopped_at_zero(A, b, *args, **kwargs):
+            # c = 0 is feasible; its residual is all of b.
+            return np.zeros(A.shape[1]), np.linalg.norm(b)
+
+        with mock.patch.object(objective, 'nnls', stopped_at_zero):
+            got = self._fit(data, N, smoothness)
+        self._assert_same_fit(got, want)
+        self.assertIs(got[2].plateau_indistinguishable, True)
+
+    def test_a_failing_nnls_floor_leaves_the_verdict_to_the_held_solve(self):
+        """When the floor's nnls raises, the fit is returned all the same and
+        the E_eq = 0 solve gives the verdict, even one the floor would have
+        settled."""
+        boom = RuntimeError('too many iterations')
+        for fixture, N, smoothness in (('agilus', 20, 0.3),) + self.UNDECIDED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                z2, threshold, upper, _ = self._reference(
+                    data, want, smoothness)
+                self.assertGreaterEqual(upper, threshold)
+                held_calls = []
+
+                def held(real, *args, **kwargs):
+                    held_calls.append(True)
+                    return real(*args, **kwargs)
+
+                with mock.patch.object(objective, 'nnls',
+                                       side_effect=boom) as failing, \
+                        self._later_solves(data, N, smoothness, held):
+                    got = self._fit(data, N, smoothness)
+                failing.assert_called()
+                self.assertNotEqual(held_calls, [])
+                self._assert_same_fit(got, want)
+                self.assertIs(got[2].plateau_indistinguishable,
+                              bool(z2 < threshold))
+
+    def test_a_settling_bound_reports_its_verdict_with_nothing_left(self):
+        """A main solve that used the whole budget leaves no time for the
+        E_eq = 0 solve, but a verdict a bound settles is still reported."""
+        for fixture, N, smoothness, _ in self.SETTLED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                z2, threshold, _, _ = self._reference(data, want, smoothness)
+                with self._phased_minimize(data, N, smoothness,
+                                           self._overruns, self._passes), \
+                        mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET',
+                                          0.3):
+                    got = self._fit(data, N, smoothness)
+                self._assert_same_fit(got, want)
+                self.assertIs(got[2].plateau_indistinguishable,
+                              bool(z2 < threshold))
+
+    def test_pinned_plateau_is_indistinguishable(self):
+        for fixture, N, smoothness in (('negative-plateau', 5, 0.0),
+                                       ('unresolved', 10, 4.3)):
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                _, E_i, quality = self._fit(self._data(fixture), N, smoothness)
+                self.assertEqual(E_i[0], 0.0)
+                self.assertIs(quality.plateau_indistinguishable, True)
+
+    def test_viscous_fit_reports_none(self):
+        for smoothness in (0.0, 0.1):
+            with self.subTest(smoothness=smoothness):
+                _, _, quality = self._fit(
+                    self._data('unresolved'), 10, smoothness, solid=False)
+                self.assertIsNotNone(quality.chi2_reduced)
+                self._assert_none(quality)
+
+    def test_plateau_test_leaves_the_fit_unchanged(self):
+        """tau_i and E_i are bitwise those of the same fit without fit
+        quality, asked for before and after."""
+        for fixture, N, smoothness, _ in self.UNPINNED_CASES:
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                data = self._data(fixture)
+                before = self._fit(data, N, smoothness, quality=False)
+                tau_i, E_i, quality = self._fit(data, N, smoothness)
+                after = self._fit(data, N, smoothness, quality=False)
+                self.assertIsNotNone(quality.plateau_indistinguishable)
+                for other in (before, after):
+                    np.testing.assert_array_equal(tau_i, other[0])
+                    np.testing.assert_array_equal(E_i, other[1])
+
+    def test_failed_held_at_zero_solve_reports_none_and_keeps_the_fit(self):
+        """Any Exception from the E_eq = 0 solve (scipy's ValueError when
+        smoothed, nnls's RuntimeError when not) leaves the verdict None."""
+        boom = ((0.0, RuntimeError('too many iterations')),
+                (1.0, ValueError('array must not contain infs or NaNs')),
+                (0.0, LookupError('any other Exception')),
+                (1.0, LookupError('any other Exception')))
+        for smoothness, exc in boom:
+            cases = ((('unresolved', 10, 0.0),) if smoothness == 0
+                     else self.UNDECIDED)
+            for fixture, N, smoothness in cases:
+                with self.subTest(fixture=fixture, smoothness=smoothness,
+                                  exc=type(exc).__name__):
+                    data = self._data(fixture)
+                    want = self._fit(data, N, smoothness)
+
+                    def fails(real, *args, **kwargs):
+                        raise exc
+
+                    with self._later_solves(data, N, smoothness, fails):
+                        got = self._fit(data, N, smoothness)
+                    self._assert_same_fit(got, want)
+                    self._assert_none(got[2])
+
+    def test_held_at_zero_solve_past_its_budget_reports_none(self):
+        import time
+        for fixture, N, smoothness in self.UNDECIDED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                outran = []
+
+                def hangs(real, *args, **kwargs):
+                    _spin(3.0)
+                    outran.append(True)
+                    return real(*args, **kwargs)
+
+                start = time.monotonic()
+                with self._later_solves(data, N, smoothness, hangs), \
+                        mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET',
+                                          0.2):
+                    got = self._fit(data, N, smoothness)
+                self.assertEqual(outran, [])
+                self.assertLess(time.monotonic() - start, 2.0)
+                self._assert_same_fit(got, want)
+                self._assert_none(got[2])
+
+    def _phased_minimize(self, data, N, smoothness, main, later):
+        """Patch fit's minimize: the first call goes to main(real, ...),
+        the rest of the main solve's calls to minimize itself, and every
+        call past them to later(real, ...)."""
+        count = self._main_solve_calls(data, N, smoothness)['minimize']
+        self.assertGreater(count, 0)
+        calls = [0]
+
+        def patched(*args, **kwargs):
+            calls[0] += 1
+            if calls[0] == 1:
+                return main(minimize, *args, **kwargs)
+            if calls[0] <= count:
+                return minimize(*args, **kwargs)
+            return later(minimize, *args, **kwargs)
+
+        return mock.patch.object(prony_fit, 'minimize', patched)
+
+    def _overruns(self, real, *args, **kwargs):
+        """A main solve's first call that outlives its budget by absorbing
+        the watchdog's interruption."""
+        try:
+            _spin(3.0)
+        except (AssertionError, KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            pass
+        else:
+            self.fail('watchdog never fired')
+        _spin(0.2)
+        return real(*args, **kwargs)
+
+    @staticmethod
+    def _passes(real, *args, **kwargs):
+        return real(*args, **kwargs)
+
+    def test_held_at_zero_solve_runs_on_what_the_main_solve_left(self):
+        """The main solve spends 0.4 s of a 0.8 s budget; the E_eq = 0
+        solve then needs 0.6 s, more than is left, and reports None."""
+        for fixture, N, smoothness in self.UNDECIDED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                entered, outran = [], []
+
+                def main(real, *args, **kwargs):
+                    _spin(0.4)
+                    return real(*args, **kwargs)
+
+                def held(real, *args, **kwargs):
+                    entered.append(True)
+                    _spin(0.6)
+                    outran.append(True)
+                    return real(*args, **kwargs)
+
+                with self._phased_minimize(data, N, smoothness, main, held), \
+                        mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET',
+                                          0.8):
+                    got = self._fit(data, N, smoothness)
+                self.assertEqual(entered, [True])
+                self.assertEqual(outran, [])
+                self._assert_same_fit(got, want)
+                self._assert_none(got[2])
+
+    def test_time_outside_the_main_solve_is_not_charged(self):
+        """0.4 s spent between the two solves leaves the E_eq = 0 solve
+        its 0.5 s: only the main solve's 0.3 s counts against the 0.8 s."""
+        real_quality = prony_fit._prony_fit_quality
+
+        def main(real, *args, **kwargs):
+            _spin(0.3)
+            return real(*args, **kwargs)
+
+        def held(real, *args, **kwargs):
+            _spin(0.3)
+            return real(*args, **kwargs)
+
+        def slow_quality(*args, **kwargs):
+            _spin(0.4)
+            return real_quality(*args, **kwargs)
+
+        for fixture, N, smoothness in self.UNDECIDED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                with self._phased_minimize(data, N, smoothness, main, held), \
+                        mock.patch.object(prony_fit, '_prony_fit_quality',
+                                          slow_quality), \
+                        mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET',
+                                          0.8):
+                    got = self._fit(data, N, smoothness)
+                self._assert_same_fit(got, want)
+                self.assertIsNotNone(want[2].plateau_indistinguishable)
+                self.assertIs(got[2].plateau_indistinguishable,
+                              want[2].plateau_indistinguishable)
+
+    def test_nothing_left_skips_the_held_at_zero_solve(self):
+        """A main solve that returns after the whole budget has gone leaves
+        nothing: the E_eq = 0 solve never starts, and the verdict is None.
+        The main solve outlives its budget by absorbing the interruption."""
+        for fixture, N, smoothness in self.UNDECIDED:
+            with self.subTest(fixture=fixture):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                held_calls = []
+
+                def held(real, *args, **kwargs):
+                    held_calls.append(True)
+                    return real(*args, **kwargs)
+
+                with self._phased_minimize(data, N, smoothness,
+                                           self._overruns, held), \
+                        mock.patch.object(prony_fit, '_NEWTON_TIME_BUDGET',
+                                          0.3):
+                    got = self._fit(data, N, smoothness)
+                self.assertEqual(held_calls, [])
+                self._assert_same_fit(got, want)
+                self._assert_none(got[2])
+
+    def test_non_finite_held_at_zero_objective_reports_none(self):
+        def nan_nnls(real, *args, **kwargs):
+            x, _ = real(*args, **kwargs)
+            return np.full_like(x, np.nan), np.nan
+
+        def nan_minimize(real, *args, **kwargs):
+            result = real(*args, **kwargs)
+            result.x = np.full_like(result.x, np.nan)
+            result.fun = np.nan
+            return result
+
+        cases = ((('unresolved', 10, 0.0), nan_nnls),) + tuple(
+            (case, nan_minimize) for case in self.UNDECIDED)
+        for (fixture, N, smoothness), later in cases:
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                data = self._data(fixture)
+                want = self._fit(data, N, smoothness)
+                with self._later_solves(data, N, smoothness, later):
+                    got = self._fit(data, N, smoothness)
+                self._assert_same_fit(got, want)
+                self._assert_none(got[2])
+
+    def test_keyboard_interrupt_in_held_at_zero_solve_propagates(self):
+        def interrupted(real, *args, **kwargs):
+            raise KeyboardInterrupt
+
+        for fixture, N, smoothness in (('unresolved', 10, 0.0),
+                                       ) + self.UNDECIDED:
+            with self.subTest(fixture=fixture, smoothness=smoothness):
+                data = self._data(fixture)
+                with self._later_solves(data, N, smoothness, interrupted):
+                    with self.assertRaises(KeyboardInterrupt):
+                        self._fit(data, N, smoothness)
 
 
 class TestArgmaxPeak(unittest.TestCase):

@@ -262,25 +262,19 @@ class ElasticSearch {
   }
 
   searchSanitizer (search) {
-    let sanitizeSearch = search;
+    if (typeof search !== 'string') return '';
+    let sanitizeSearch = search.slice(0, 500);
     sanitizeSearch = sanitizeSearch
       .split(' ')
-      // eslint-disable-next-line array-callback-return
-      .map((word, index) => {
-        // eslint-disable-line
-        if (index < 20) {
-          if (word.length > 50) {
-            return word.substr(0, 75);
-          }
-          return word;
+      .filter(Boolean)
+      .slice(0, 20)
+      .map((word) => {
+        if (word.length > 50) {
+          return word.substr(0, 50);
         }
+        return word;
       })
       .join(' ');
-
-    // if (sanitizeSearch.match(/"|\*|\s|\/|:|\./)) {
-    if (sanitizeSearch.match(/"|\*|\/|:|\./)) {
-      sanitizeSearch = `${sanitizeSearch}\\*`;
-    }
     return sanitizeSearch;
   }
 
@@ -288,13 +282,17 @@ class ElasticSearch {
     const log = req.logger;
     log.info('elasticsearch.searchType(): Function entry');
 
+    const ALLOWED_INDICES = new Set(['knowledge', 'articles', 'datasets', 'charts', 'samples']);
+    const ALLOWED_FIELDS = new Set(['label', 'description', 'title', 'identifier']);
+
     try {
-      // TODO: use searchField to change which field is queried
-      const phrase =
-        type === 'knowledge'
-          ? searchPhrase
-          : this.searchSanitizer(searchPhrase);
-      const url = `http://${env.ESADDRESS}/${type}/_search?size=${size}`;
+      const phrase = this.searchSanitizer(searchPhrase);
+      const safeType = ALLOWED_INDICES.has(type) ? type : 'articles';
+      const safePage = Math.max(1, parseInt(page, 10) || 1);
+      const safeSize = Math.min(100, Math.max(1, parseInt(size, 10) || 20));
+      const safeField = searchField && ALLOWED_FIELDS.has(searchField) ? searchField : null;
+
+      const url = `http://${env.ESADDRESS}/${safeType}/_search?size=${safeSize}`;
       const response = await axios({
         method: 'get',
         url,
@@ -302,10 +300,10 @@ class ElasticSearch {
           'Content-Type': 'application/json'
         },
         data: JSON.stringify({
-          from: (page - 1) * size,
+          from: (safePage - 1) * safeSize,
           query: {
             bool: {
-              ...(!searchField && {
+              ...(!safeField && {
                 should: [
                   {
                     match_phrase: {
@@ -319,11 +317,11 @@ class ElasticSearch {
                   }
                 ]
               }),
-              ...(!!searchField && {
+              ...(!!safeField && {
                 should: [
                   {
                     match_phrase: {
-                      [searchField]: phrase
+                      [safeField]: phrase
                     }
                   }
                 ]

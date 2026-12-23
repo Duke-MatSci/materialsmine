@@ -1,17 +1,16 @@
 import os
 import json
+import math
 import datetime
-
-import numpy as np
 
 from flask import request, Blueprint, jsonify,  Response
 
 from app.trive import (
-    update_line_chart, estimate_tg, estimate_tc,
-    UNIVERSAL_EA, UNIVERSAL_WLF_C1, UNIVERSAL_WLF_C2,
-    SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT,
-    fit_wlf_coefficients, fit_hybrid_coefficients, search_hybrid_tc,
+    update_line_chart, estimate_tg,
+    SMOOTHNESS_DEFAULT, RELATIVE_ERROR_DEFAULT, SWEEP_FREQUENCY_DEFAULT,
+    BT_FREQUENCY_DOMAIN_MESSAGE,
 )
+from app.trive.figures import SHOWN_COLUMN
 from app.utils.util import token_required, upload_init, request_logger, log_errors
 from app.config import Config
 
@@ -36,11 +35,9 @@ def as_float_or_none(value, name):
     """
     Coerce an optional request field to float, keeping None as None.
 
-    The coefficient inputs reach the client as text fields, so a hand-typed
-    Tg arrives in the JSON body as the string "20"; without coercion it flows
-    into numpy arithmetic and dies with "unsupported operand type(s) for -:
-    'str' and 'float'" as a 500. Raises ValueError (the routes' 400 path)
-    naming the field when the value is not a number.
+    The Tg input is a text field, and the client sends text that is not a
+    number, such as "12o", as typed; other callers may send a number as the
+    string "20". Raises ValueError (the routes' 400 path) as as_float does.
     """
     if value is None:
         return None
@@ -54,8 +51,9 @@ def as_float(value, name):
     The fit controls are number inputs, and an emptied number input travels
     as the string '' (v-model.number cannot coerce ''), so without this the
     range guards below compare a str to an int and die as a 500. Raises
-    ValueError (the routes' 400 path) naming the field when the value is not
-    a number.
+    ValueError (the routes' 400 path) when the value is not a number. The
+    message is shown to the user and opens with name, so name is either the
+    request field or the words the interface uses for it.
     """
     try:
         return float(value)
@@ -77,6 +75,9 @@ def extract_data_from_file(request_id):
     is then structured into a dictionary and returned as a JSON response along with other metadata such as 
     start time, end time, latency, and request ID. If any exceptions occur during the execution of the function,
     appropriate error messages are returned as JSON responses. 
+
+    A shift-factor file that the request uses and that does not exist is a 404
+    too.
     """
     try:
         start_time = datetime.datetime.now()
@@ -97,40 +98,33 @@ def extract_data_from_file(request_id):
         # an upload correct even though the client only learns whether error
         # columns exist from that fit's response.
         error_scale = as_float(data.get('error_scale', 1.0), 'error_scale')
+        # The ω-T transform's measurement frequency in rad/s: the one a sweep
+        # was measured at, or the one a master curve's temperature view is
+        # drawn at.
+        sweep_frequency = as_float(
+            data.get('sweep_frequency', SWEEP_FREQUENCY_DEFAULT),
+            'The measurement frequency')
         # Default to 'none', not a real model: an absent transform_method means
-        # the caller did not ask for a ω-T transformation. Defaulting to 'hybrid'
-        # made "no transform requested" indistinguishable from "hybrid
-        # requested", so a plain frequency upload came back with temperature
-        # figures synthesized from universal-WLF constants.
+        # the caller did not ask for a ω-T transformation.
         shift_model = data.get('transform_method') or 'none'
-        # Read incoming shift factor model metrics
-        Tg = as_float_or_none(data.get('Tg'), 'Tg')
-        C1 = as_float_or_none(data.get('C1'), 'C1')
-        C2 = as_float_or_none(data.get('C2'), 'C2')
-        Ea = as_float_or_none(data.get('Ea'), 'Ea')
-        TC = as_float_or_none(data.get('TC'), 'TC')
+        # The reference temperature. An emptied Tg box counts as blank under
+        # 'BT', which then takes the tan δ peak; 'manual' and 'none' keep the
+        # 400 for ''.
+        Tg = data.get('Tg')
+        if shift_model == 'BT' and Tg == '':
+            Tg = None
+        Tg = as_float_or_none(Tg, 'The reference temperature')
 
         Tg_estimate = data.get('Tg_estimate', False)
-        C1_estimate = data.get('C1_estimate', False)
-        C2_estimate = data.get('C2_estimate', False)
-        Ea_estimate = data.get('Ea_estimate', False)
-        TC_estimate = data.get('TC_estimate', False)
-
-        # Display-only passthroughs for the shift figure, echoed by the client
-        # from its last /fit-shift/ response: the model curve's vertical
-        # offset and the fit-time reduced chi-squared (only the fit knows how
-        # many parameters were free, so it is not recomputed here).
-        a_T_ref = as_float_or_none(data.get('a_T_ref'), 'a_T_ref')
-        shift_chi2_reduced = as_float_or_none(data.get('chi2_reduced'), 'chi2_reduced')
 
         # add manual shift factor upload
         shift_file_name = data.get('shift_file_name', None)
         # Display-only counterpart: a shift-factor file drawn as the
         # Experiment markers on the shift figure WITHOUT driving the ω-T
         # transform. shift_file_name cannot serve both purposes — supplying it
-        # makes the transform apply the table instead of the WLF/hybrid model
-        # — so a WLF/hybrid extract passes the uploaded file here instead, to
-        # compare the model curve against the measured points.
+        # makes the transform apply the table — so a Booij–Thoone extract
+        # passes the uploaded file here instead, to compare its shift factors
+        # against the measured points.
         shift_reference_file = data.get('shift_reference_file', None)
 
         if not file_name:
@@ -139,9 +133,11 @@ def extract_data_from_file(request_id):
         if not check_file_exists(file_name):
             return jsonify({'message': f"File '{file_name}' not found"}), 404
 
+        # type(), not isinstance(): a JSON true arrives as a bool, which is an
+        # int equal to 1.
         if number_of_prony is not None and (
                 number_of_prony not in range(1, 101)
-                or not isinstance(number_of_prony, int)):
+                or type(number_of_prony) is not int):
             # Named for the widget the value comes from, not for the wire field:
             # this string is shown to the user in a snackbar.
             return jsonify({'message': 'The relaxation grid size must be between 1 and 100'}), 400
@@ -159,17 +155,30 @@ def extract_data_from_file(request_id):
         if error_scale <= 0:
             return jsonify({'message': 'The error scale must be positive'}), 400
 
+        if not (math.isfinite(sweep_frequency) and sweep_frequency > 0):
+            return jsonify({'message': 'The measurement frequency must be positive'}), 400
+
         if fit_settings not in [True, False]:
             return jsonify({'message': 'The fit settings must be either True or False'}), 400
 
-        if shift_model not in ['WLF', 'hybrid', 'manual', 'none']:
-            return jsonify({'message': 'The shift factor model must be one of WLF, hybrid, manual, none'}), 400
+        if shift_model not in ['BT', 'manual', 'none']:
+            return jsonify({'message': (
+                "The shift factor model must be one of 'BT', 'manual' or "
+                "'none'. Shift factors from WLF or any other model can be "
+                "uploaded as a shift-factor file of its a_T under 'manual'."
+            )}), 400
+
+        if shift_model == 'BT' and domain != 'temperature':
+            return jsonify({'message': BT_FREQUENCY_DOMAIN_MESSAGE}), 400
         
         uploadData = upload_init(file_name, domain)
         if not uploadData:
             return jsonify({'message': f"File '{file_name}' is empty"}), 400
 
         if shift_file_name:
+            if not check_file_exists(shift_file_name):
+                return jsonify(
+                    {'message': f"File '{shift_file_name}' not found"}), 404
             shiftData = upload_init(shift_file_name, 'shift')
         else:
             shiftData = None
@@ -187,56 +196,54 @@ def extract_data_from_file(request_id):
         else:
             shift_reference = None
 
-        # Perform shift variable estimation
+        # Booij-Thoone needs only a reference: with no table driving the
+        # transform a blank Tg takes the tan δ peak.
+        if shift_model == 'BT':
+            if shiftData:
+                Tg_estimate = False
+            elif Tg is None:
+                Tg_estimate = True
 
-        # "Universal" Estimations for C1, C2
-        if C1_estimate:
-            C1 = UNIVERSAL_WLF_C1
-        if C2_estimate:
-            C2 = UNIVERSAL_WLF_C2
         # A peak estimate hugging the edge of the measured range is suspect
         # (truncated transition, or an instrument artifact at the ramp's end),
-        # so those estimates ride back with a warning the client can show.
-        # Peak estimation is temperature-domain only: a master curve's tan-δ
-        # and E-loss peaks sit at FREQUENCIES, and reading one off as a °C
-        # value was a unit error that happened to draw plausible axes. The
-        # client no longer offers the checkboxes in the frequency domain;
-        # this 400 backs that up at the API.
+        # so the estimate rides back with a warning the client can show.
+        # Peak estimation is temperature-domain only: a master curve's tan δ
+        # peaks sit at FREQUENCIES, and reading one off as a °C
+        # value was a unit error that happened to draw plausible axes. This
+        # 400 refuses it at the API.
         estimate_warnings = []
-        if (Tg_estimate or TC_estimate) and domain != 'temperature':
+        if Tg_estimate and domain != 'temperature':
             return jsonify({'message': (
-                'Tg/Tc cannot be estimated from a frequency-domain master '
-                'curve — its tan-δ and E-loss peaks are frequencies, not '
+                'Tg cannot be estimated from a frequency-domain master '
+                'curve — its tan δ peaks are frequencies, not '
                 'temperatures. Enter the value directly.'
             )}), 400
-        # Estimates override a supplied Tg/TC. Tg is the tan-δ peak; the
-        # E_loss peak temperature is TL by convention, and it serves as the
-        # default estimate of the WLF/Arrhenius crossover TC.
+        # The estimate overrides a supplied Tg; Tg is the tan δ peak.
         if Tg_estimate:
-            Tg, warning = estimate_tg(uploadData["Temperature"],
-                                      uploadData["E Storage"],
-                                      uploadData["E Loss"])
+            try:
+                Tg, warning = estimate_tg(uploadData["Temperature"],
+                                          uploadData["E Storage"],
+                                          uploadData["E Loss"])
+            except ValueError:
+                if shift_model != 'BT':
+                    raise
+                raise ValueError(
+                    "The sweep has no tan δ peak to take as the Booij–Thoone "
+                    "reference temperature. Type a reference temperature, or "
+                    "use a shift-factor file instead."
+                ) from None
             if warning:
                 estimate_warnings.append(warning)
-        if TC_estimate:
-            TC, warning = estimate_tc(uploadData["Temperature"],
-                                      uploadData["E Loss"])
-            if warning:
-                estimate_warnings.append(warning)
-        if Ea_estimate:
-            Ea = UNIVERSAL_EA
-
-        shift_params = dict(Tg=Tg, C1=C1, C2=C2, Ea=Ea, TC=TC, shift_model=shift_model, shiftData=shiftData)
 
         # Assuming the update_line_chart function returns values in a specific order
         result = update_line_chart(uploadData, number_of_prony, smoothness,
                                    fit_settings, domain,
                                    relative_error=relative_error,
                                    error_scale=error_scale,
-                                   a_T_ref=a_T_ref,
-                                   shift_chi2_reduced=shift_chi2_reduced,
                                    shift_reference=shift_reference,
-                                   **shift_params)
+                                   Tg=Tg, shift_model=shift_model,
+                                   shiftData=shiftData,
+                                   sweep_frequency=sweep_frequency)
 
         # Unpacking values into a dictionary
         chart_data = {
@@ -253,6 +260,7 @@ def extract_data_from_file(request_id):
         }
         
         # Constructing the data dictionary
+        shown_keys = [SHOWN_COLUMN.get(k, k) for k in uploadData]
         data = {
             "multi": True,
             "response": {
@@ -268,6 +276,8 @@ def extract_data_from_file(request_id):
                 "max_prony": chart_data['max_prony'],
                 # The grid size the fit ran with; None on the preview.
                 "number_of_prony": result.number_of_prony,
+                # The fit's plateau BIC verdict; None on the preview.
+                "plateau_indistinguishable": result.plateau_indistinguishable,
                 # Emit upload-data as row-objects (one dict per row), matching
                 # mytable's shape and the frontend "Uploaded Data" tab, whose
                 # TableComponent derives columns from Object.keys(rows[0]).
@@ -283,14 +293,10 @@ def extract_data_from_file(request_id):
                 # gate this field off). Plot traces are already thinned in
                 # update_line_chart; fix if broadband data becomes more common.
                 "upload-data": [
-                    dict(zip(uploadData, row))
+                    dict(zip(shown_keys, row))
                     for row in zip(*(col.tolist() for col in uploadData.values()))
                 ],
-                "C1": C1,
-                "C2": C2,
                 "Tg": Tg,
-                "Ea": Ea,
-                "TC": TC,
                 "warnings": estimate_warnings + result[10],
             }
         }
@@ -318,114 +324,3 @@ def extract_data_from_file(request_id):
         # decision on logging infra before changing.
         return jsonify({'message': str(e)}), 500
 
-
-@trive.route('/fit-shift/', methods=['POST'])
-@log_errors
-@request_logger
-@token_required
-def fit_shift_coefficients(request_id):
-    """
-    Fit WLF or hybrid shift-factor coefficients from an uploaded shift-factor
-    file (2-3 columns, no header: Temperature [°C], a_T [linear scale], and
-    optionally Error [absolute std dev on a_T, used as 1/sigma fit weights]).
-    Returns the fitted coefficients plus the fit's reduced chi-squared
-    (chi2_reduced; None when there are no surplus degrees of freedom) — no
-    Prony fit, no charts.
-
-    WLF requires Tg (the a_T == 1 anchor), an upstream-supplied input — this
-    route does not load the main viscoelastic
-    data file and so cannot estimate it. Hybrid fits at a supplied TC; without
-    one, search_hybrid_tc chooses it from the table and the response reports
-    the choice. Supplying any of C1/C2/Ea holds that
-    coefficient fixed instead of fitting it; a fitted hybrid Ea stays within
-    the range fit_hybrid_coefficients documents.
-
-    Both fits co-fit a vertical reference offset, surfaced as a_T_ref: the
-    data's shift factor at the model's anchor (Tg for WLF, TC for hybrid), and
-    1.0 only if the file is truly referenced there. Without it the shape
-    parameters bend to drag the curve through a_T == 1 at the anchor.
-    """
-    try:
-        start_time = datetime.datetime.now()
-        data = request.get_json()
-        shift_file_name = data.get('shift_file_name')
-        shift_model = data.get('transform_method', 'hybrid')
-        Tg = as_float_or_none(data.get('Tg'), 'Tg')
-        C1 = as_float_or_none(data.get('C1'), 'C1')
-        C2 = as_float_or_none(data.get('C2'), 'C2')
-        Ea = as_float_or_none(data.get('Ea'), 'Ea')
-        TC = as_float_or_none(data.get('TC'), 'TC')
-
-        if not shift_file_name:
-            return jsonify({'message': 'No shift file name provided'}), 400
-        if not check_file_exists(shift_file_name):
-            return jsonify({'message': f"File '{shift_file_name}' not found"}), 404
-        if shift_model not in ('WLF', 'hybrid'):
-            return jsonify({'message': 'The shift factor model must be one of WLF, hybrid'}), 400
-
-        shiftData = upload_init(shift_file_name, 'shift')
-        if not shiftData:
-            return jsonify({'message': f"File '{shift_file_name}' is empty"}), 400
-
-        T = np.asarray(shiftData['Temperature'], dtype=float)
-        a_T = np.asarray(shiftData['a_T'], dtype=float)
-        # Optional third column: absolute standard deviations on a_T, used as
-        # 1/sigma weights in the fit and in the reported chi-squared.
-        sigma_a_T = (np.asarray(shiftData['Error'], dtype=float)
-                     if 'Error' in shiftData else None)
-
-        if shift_model == 'WLF':
-            if Tg is None:
-                return jsonify({'message': 'Tg is required for WLF coefficient fitting'}), 400
-            C1_fit, C2_fit, a_T_ref, chi2_reduced = fit_wlf_coefficients(
-                T, a_T, T_ref=Tg,
-                C1=C1, C2=C2,
-                fix_C1=(C1 is not None),
-                fix_C2=(C2 is not None),
-                sigma_a_T=sigma_a_T,
-                return_quality=True,
-            )
-            result_data = {
-                'transform_method': 'WLF',
-                'Tg': Tg, 'C1': C1_fit, 'C2': C2_fit,
-                'Ea': None, 'TC': None,
-                'a_T_ref': a_T_ref,
-                'chi2_reduced': chi2_reduced,
-            }
-        else:  # hybrid
-            fit_inputs = dict(
-                C1=C1, C2=C2, Ea=Ea,
-                fix_C1=(C1 is not None),
-                fix_C2=(C2 is not None),
-                fix_Ea=(Ea is not None),
-                sigma_a_T=sigma_a_T,
-            )
-            if TC is None:
-                TC, C1_fit, C2_fit, Ea_fit, a_T_ref, chi2_reduced = search_hybrid_tc(
-                    T, a_T, **fit_inputs)
-            else:
-                C1_fit, C2_fit, Ea_fit, a_T_ref, chi2_reduced = fit_hybrid_coefficients(
-                    T, a_T, TC=TC, **fit_inputs, return_quality=True)
-            result_data = {
-                'transform_method': 'hybrid',
-                'Tg': None, 'C1': C1_fit, 'C2': C2_fit,
-                'Ea': Ea_fit, 'TC': TC,
-                'a_T_ref': a_T_ref,
-                'chi2_reduced': chi2_reduced,
-            }
-
-        end_time = datetime.datetime.now()
-        latency = f"{(end_time - start_time).total_seconds()} seconds"
-        json_data = json.dumps(result_data, indent=4)
-        response = Response(json_data, content_type='application/json; charset=utf-8', status=200)
-        response.headers['startTime'] = start_time
-        response.headers['endTime'] = end_time
-        response.headers['latency'] = str(latency)
-        response.headers['responseId'] = request_id
-        return response
-    except ValueError as ve:
-        return jsonify({'message': str(ve)}), 400
-    except Exception as e:
-        # See the note in extract_data_from_file: raw error text is leaked to
-        # clients pending an upstream decision on logging infra.
-        return jsonify({'message': str(e)}), 500

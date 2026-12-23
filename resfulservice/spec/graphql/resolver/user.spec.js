@@ -84,7 +84,7 @@ describe('User Resolver Unit Tests:', function () {
       sinon.stub(User, 'findOneAndUpdate').throws(null);
       const error = await updateUser(
         {},
-        { input },
+        { input: { ...input, _id: 'kas2344nlkla' } },
         { user: { _id: 'kas2344nlkla' }, req, isAuthenticated: true }
       );
 

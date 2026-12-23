@@ -9,27 +9,48 @@
         @md-changed="onTabChanged"
       >
         <md-tab id="tab-home" md-label="Complex (ω)" class="u_relative">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.frequency">
+            <b>Note:</b> {{ tabNotes.frequency }}
+          </div>
           <PlotlyView :chart="dynamfitData['complex-chart']" key="1" />
         </md-tab>
         <md-tab id="tab-exp" md-label="Storage (ω), tan(δ)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.frequency">
+            <b>Note:</b> {{ tabNotes.frequency }}
+          </div>
           <PlotlyView :chart="dynamfitData['complex-tand-chart']" key="2" />
         </md-tab>
         <md-tab id="tab-temp-new" md-label="Complex (T)" class="u_relative">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.temperature">
+            <b>Note:</b> {{ tabNotes.temperature }}
+          </div>
           <PlotlyView :chart="dynamfitData['complex-temp-chart']" key="3" />
         </md-tab>
         <md-tab id="tab-temp" md-label="Storage (T), tan(δ)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.temperature">
+            <b>Note:</b> {{ tabNotes.temperature }}
+          </div>
           <PlotlyView :chart="dynamfitData['temp-tand-chart']" key="4" />
         </md-tab>
         <md-tab id="tab-relax" md-label="Relaxation (t)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.relaxation">
+            <b>Note:</b> {{ tabNotes.relaxation }}
+          </div>
           <PlotlyView :chart="dynamfitData['relaxation-chart']" key="5" />
         </md-tab>
         <md-tab id="tab-spec" md-label="Discrete Spectrum">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.spectrum">
+            <b>Note:</b> {{ tabNotes.spectrum }}
+          </div>
           <PlotlyView :chart="dynamfitData['relaxation-spectrum-chart']" key="6" />
         </md-tab>
         <!-- Unicode has no subscript capital T, so the tab settles for the
              plain-text ₜ. The figure axis itself gets a true <sub>T</sub>
              (plotly renders HTML). -->
         <md-tab id="tab-shift" md-label="Shift Factor, aₜ(T)">
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.shift">
+            <b>Note:</b> {{ tabNotes.shift }}
+          </div>
           <PlotlyView :chart="dynamfitData['shift-chart']" key="7" />
 
           <button
@@ -41,7 +62,14 @@
           </button>
         </md-tab>
         <md-tab id="tab-upload" md-label="Uploaded Data">
-          <TableComponent :tableData="upload" sortBy="i" />
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.upload">
+            <b>Note:</b> {{ tabNotes.upload }}
+          </div>
+          <TableComponent
+            :tableData="upload"
+            :emptyState="tabNotes.upload ? '' : undefined"
+            sortBy="i"
+          />
 
           <button
             class="md-button btn btn--primary u--b-rad"
@@ -52,7 +80,14 @@
           </button>
         </md-tab>
         <md-tab id="tab-Prony" md-label="Prony Coeff">
-          <TableComponent :tableData="prony" sortBy="i" />
+          <div class="dynamfit-note dynamfit-note--tab" v-if="tabNotes.prony">
+            <b>Note:</b> {{ tabNotes.prony }}
+          </div>
+          <TableComponent
+            :tableData="prony"
+            :emptyState="tabNotes.prony ? '' : undefined"
+            sortBy="i"
+          />
 
           <button
             class="md-button btn btn--primary u--b-rad"
@@ -60,22 +95,6 @@
             @click="downloadCsv(prony, pronyCsvName)"
           >
             Download Coefficients
-          </button>
-        </md-tab>
-        <md-tab id="tab-shift-coeff" md-label="Shift Coeff">
-          <!-- Insertion order is the meaningful order here (method, anchors,
-               coefficients, offset, misfit) — no sortBy on purpose. -->
-          <TableComponent
-            :tableData="shiftCoefficientRows"
-            emptyState="No Shift Coefficients Fitted"
-          />
-
-          <button
-            class="md-button btn btn--primary u--b-rad"
-            :disabled="!shiftCoefficientRows.length"
-            @click="downloadCsv(shiftCoefficientRows, shiftCoeffCsvName)"
-          >
-            Download Shift Coefficients
           </button>
         </md-tab>
       </md-tabs>
@@ -106,37 +125,17 @@
       class="dynamfit-note dynamfit-note--below"
       v-if="isTempData && onFreqTab && freqChartsBuilt"
     >
-      <b>Note:</b> The frequency response is computed from uploaded temperature data, using your
-      selected shift factor model
+      <b>Note:</b> The frequency response is computed from uploaded temperature data, using the
+      selected shift factors
     </div>
     <div
       class="dynamfit-note dynamfit-note--below"
       v-if="isFrequencyData && onTempTab && tempChartsBuilt"
     >
-      <b>Note:</b> The temperature response is computed from uploaded frequency data, using your
-      selected shift factor model
+      <b>Note:</b> The temperature response is computed from uploaded frequency data, using the
+      selected shift factors
     </div>
 
-    <!-- The cross-domain charts are only built when a transform was requested.
-         Say why the tab is blank rather than leaving the user staring at it. -->
-    <div
-      class="dynamfit-note dynamfit-note--below"
-      v-if="isFrequencyData && onTempTab && !tempChartsBuilt"
-    >
-      <b>Note:</b> Check <b>ω-T Transformation</b> in the settings panel to compute the
-      temperature response from this frequency data.
-    </div>
-    <div
-      class="dynamfit-note dynamfit-note--below"
-      v-if="isTempData && onFreqTab && !freqChartsBuilt"
-    >
-      <b>Note:</b> Check <b>ω-T Transformation</b> in the settings panel to compute the
-      frequency response from this temperature data.
-    </div>
-    <div class="dynamfit-note dynamfit-note--below" v-if="onShiftTab && !shiftChartBuilt">
-      <b>Note:</b> Check <b>ω-T Transformation</b> and pick a shift model — or upload a
-      shift-factor file — to see the shift factors applied to this data.
-    </div>
   </div>
 </template>
 
@@ -144,9 +143,13 @@
 import { computed, ref, watch } from 'vue';
 import { useStore } from 'vuex';
 import PlotlyView from '@/components/explorer/PlotlyView.vue';
+import {
+  blankTabNote,
+  type ResultTab,
+  type ShiftDomain
+} from '@/composables/useDynamfitShiftSource';
 import TableComponent from '@/components/explorer/TableComponent.vue';
 import { downloadCsv, toCsvBaseName } from '@/composables/useCsvDownload';
-import { buildShiftCoefficientRows } from '@/composables/useDynamfitShift';
 
 defineOptions({
   name: 'ChartVisualizer',
@@ -203,22 +206,6 @@ const shiftTable = computed<Record<string, unknown>[]>(
   () => store.state.explorer.dynamfitData?.['shift-table'] ?? []
 );
 
-// Fitted shift coefficients as parameter/value rows. A lone transform_method
-// row means nothing has been fitted — collapse that to empty so the tab shows
-// its empty state and the download button disables.
-//
-// The heading row names the model that produced these numbers, not the selected
-// transform: manual mode fits a WLF or hybrid curve to the uploaded table, so
-// 'manual' over a set of C1/C2/Ea/TC rows would misattribute them.
-const shiftCoefficientRows = computed<{ parameter: string; value: string | number }[]>(() => {
-  const coefficients = store.getters['explorer/getDynamfitShiftCoefficients'];
-  const rows = buildShiftCoefficientRows(
-    coefficients.model || transformMethod.value || 'none',
-    coefficients
-  );
-  return rows.length > 1 ? rows : [];
-});
-
 const isFrequencyData = computed(() => {
   return dynamfitDomain.value === 'frequency' && dynamfitData.value['complex-chart'];
 });
@@ -229,7 +216,8 @@ const isTempData = computed(() => {
 
 // A chart key is always present in the response; what varies is whether it
 // carries any traces. The server returns an empty figure for the cross-domain
-// charts when no ω-T transform was requested.
+// charts when no ω-T transform was requested, and for a temperature sweep's
+// relaxation and spectrum charts too while it has no usable shift source.
 const chartHasTraces = (key: keyof DynamfitData): boolean => {
   const chart = dynamfitData.value[key] as { data?: unknown[] } | undefined;
   return !!chart?.data?.length;
@@ -241,9 +229,40 @@ const shiftChartBuilt = computed(() => chartHasTraces('shift-chart'));
 
 const onFreqTab = computed(() => ['tab-home', 'tab-exp'].includes(activeTab.value));
 const onTempTab = computed(() => ['tab-temp-new', 'tab-temp'].includes(activeTab.value));
-const onShiftTab = computed(() => activeTab.value === 'tab-shift');
 
 const dynamfit = computed(() => store.getters['explorer/dynamfit']);
+
+const dataLoaded = computed(() =>
+  Object.keys(dynamfitData.value ?? {}).some((key) => key.endsWith('-chart'))
+);
+
+// Each tab's note is decided with that tab's own built flag, so the default
+// tab has its note before md-tabs reports an active tab.
+const tabNotes = computed<Record<ResultTab, string | null>>(() => {
+  const domain = dataLoaded.value ? (dynamfitDomain.value as ShiftDomain) : null;
+  const transformMethod = store.getters['explorer/getDynamfitTransformMethod'];
+  const shiftFile = store.getters['explorer/getDynamfitManualFile'];
+  const built: Record<ResultTab, boolean> = {
+    frequency: freqChartsBuilt.value,
+    temperature: tempChartsBuilt.value,
+    shift: shiftChartBuilt.value,
+    relaxation: chartHasTraces('relaxation-chart'),
+    spectrum: chartHasTraces('relaxation-spectrum-chart'),
+    prony: prony.value.length > 0,
+    upload: upload.value.length > 0
+  };
+  const notes = {} as Record<ResultTab, string | null>;
+  for (const tab of Object.keys(built) as ResultTab[]) {
+    notes[tab] = blankTabNote({
+      domain,
+      tab,
+      transformMethod,
+      shiftFile,
+      built: built[tab]
+    });
+  }
+  return notes;
+});
 const fileUpload = computed(() => dynamfit.value?.fileUpload || '');
 
 // Name exports after whatever the user recognises the dataset as, not after
@@ -255,7 +274,6 @@ const csvBaseName = computed<string>(() =>
 const uploadCsvName = computed(() => `${csvBaseName.value}_data.csv`);
 const pronyCsvName = computed(() => `${csvBaseName.value}_prony.csv`);
 const shiftCsvName = computed(() => `${csvBaseName.value}_shift_factors.csv`);
-const shiftCoeffCsvName = computed(() => `${csvBaseName.value}_shift_coefficients.csv`);
 
 const controlledTab = ref(dynamfitDomain.value === 'frequency' ? 'tab-home' : 'tab-temp-new');
 
@@ -263,8 +281,6 @@ const onTabChanged = (tabId: string): void => {
   activeTab.value = tabId;
   controlledTab.value = tabId;
 };
-
-const transformMethod = computed(() => store.getters['explorer/getDynamfitTransformMethod']);
 
 watch(dynamfitData, (newVal, oldVal) => {
   const wasEmpty = !oldVal || !Object.keys(oldVal).length;

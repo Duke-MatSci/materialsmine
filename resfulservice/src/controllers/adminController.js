@@ -4,9 +4,9 @@ const URI = require('../../config/uri');
 const DatasetProperty = require('../models/datasetProperty');
 const { default: axios } = require('axios');
 const { successWriter, errorWriter } = require('../utils/logWriter');
-const { validateIsAdmin } = require('../middlewares/validations');
 const { setInternal } = require('../middlewares/isInternal');
 const latency = require('../middlewares/latencyTimer');
+const escapeRegExp = require('../utils/escapeRegExp');
 /**
  * Initialize Elastic Search
  * @param {*} req
@@ -15,8 +15,6 @@ const latency = require('../middlewares/latencyTimer');
  * @returns {*} response
  */
 exports.initializeElasticSearch = async (req, res, next) => {
-  validateIsAdmin(req, res, next);
-
   const log = req.logger;
   log.info('initializeElasticSearch(): Function entry');
   try {
@@ -28,20 +26,6 @@ exports.initializeElasticSearch = async (req, res, next) => {
   } catch (err) {
     next(errorWriter(req, err, 'initializeElasticSearch', 500));
   }
-};
-
-/**
- * Redirect admin user to object store
- * @param {*} req
- * @param {*} res
- * @param {*} next
- * @returns {*} redirect
- */
-exports.loadObjectStore = async (req, res, next) => {
-  const log = req.logger;
-  log.info('loadObjectStore(): Function entry');
-
-  return res.redirect(`http://localhost:${req.env.MINIO_CONSOLE_PORT}`);
 };
 
 /**
@@ -73,8 +57,6 @@ exports.loadElasticSearch = async (req, res, next) => {
   try {
     let response;
     if (req.method === 'DELETE') {
-      validateIsAdmin(req, res, next);
-
       log.info(`loadElasticSearch(): deleting ${type} matching ${doc}`);
       response = await elasticSearch.deleteSingleDoc(req, type, doc);
       log.info(
@@ -106,8 +88,6 @@ exports.loadElasticSearch = async (req, res, next) => {
  * @returns {*} response
  */
 exports.pingElasticSearch = async (req, res, next) => {
-  validateIsAdmin(req, res, next);
-
   const { logger } = req;
   logger.info('pingElasticSearch(): Function entry');
 
@@ -134,8 +114,6 @@ exports.deleteElasticSearchIndex = async (req, res, next) => {
   const log = req.logger;
   log.info('deleteElasticSearchIndex(): Function entry');
   const type = req.params.type;
-
-  validateIsAdmin(req, res, next);
 
   try {
     await elasticSearch.deleteIndex(req, type);
@@ -270,18 +248,20 @@ exports.getDatasetProperties = async (req, res, next) => {
     }
     let filter = {};
     const searchQueryArr = searchQuery.split(' ');
+    const escaped = escapeRegExp(searchQuery);
     if (searchQueryArr.length >= 2) {
+      const escapedFirst = escapeRegExp(searchQueryArr[0]);
       filter = {
         $or: [
           {
             label: {
-              $regex: new RegExp(`^${searchQuery}|${searchQuery}$`, 'gi')
+              $regex: new RegExp(`^${escaped}|${escaped}$`, 'gi')
             }
           },
           {
             label: {
               $regex: new RegExp(
-                `^${searchQueryArr[0]}|${searchQueryArr[0]}$`,
+                `^${escapedFirst}|${escapedFirst}$`,
                 'gi'
               )
             }
@@ -290,7 +270,7 @@ exports.getDatasetProperties = async (req, res, next) => {
       };
     } else {
       filter = {
-        label: { $regex: new RegExp(`^${searchQuery}|${searchQuery}$`, 'gi') }
+        label: { $regex: new RegExp(`^${escaped}|${escaped}$`, 'gi') }
       };
     }
     const datasetProperties = await DatasetProperty.find(filter).select(

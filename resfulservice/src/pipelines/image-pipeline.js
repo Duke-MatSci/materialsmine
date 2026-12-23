@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Xmls = require('../models/xmlData');
 const errorFormater = require('../utils/errorFormater');
+const escapeRegExp = require('../utils/escapeRegExp');
 
 // Targets old curation sample collection fields
 const targetField = 'content.PolymerNanocomposite.MICROSTRUCTURE.ImageFile';
@@ -500,7 +501,7 @@ exports.validateImageSearchOptions = (input) => {
 
   // Search by filler
   if (search === 'filterByFiller') {
-    const value = new RegExp(searchValue, 'gi');
+    const value = new RegExp(escapeRegExp(searchValue), 'gi');
     searchQuery.push({
       $match: {
         [fillerFields]: {
@@ -522,12 +523,12 @@ exports.validateImageSearchOptions = (input) => {
       const matchQuery = [
         {
           [fillerFields]: {
-            $elemMatch: { ChemicalName: new RegExp(first.trim(), 'gi') }
+            $elemMatch: { ChemicalName: new RegExp(escapeRegExp(first.trim()), 'gi') }
           }
         },
         {
           [fillerFields]: {
-            $elemMatch: { ChemicalName: new RegExp(second.trim(), 'gi') }
+            $elemMatch: { ChemicalName: new RegExp(escapeRegExp(second.trim()), 'gi') }
           }
         }
       ];
@@ -542,12 +543,12 @@ exports.validateImageSearchOptions = (input) => {
       const newSampleMatchQuery = [
         {
           [`${newSampleFillerFields}`]: {
-            $elemMatch: { ChemicalName: new RegExp(first.trim(), 'gi') }
+            $elemMatch: { ChemicalName: new RegExp(escapeRegExp(first.trim()), 'gi') }
           }
         },
         {
           [`${newSampleFillerFields}`]: {
-            $elemMatch: { ChemicalName: new RegExp(second.trim(), 'gi') }
+            $elemMatch: { ChemicalName: new RegExp(escapeRegExp(second.trim()), 'gi') }
           }
         }
       ];
@@ -581,7 +582,7 @@ exports.validateImageSearchOptions = (input) => {
 
   // Search by microscopy type
   if (search === 'filterByMicroscopy') {
-    const value = new RegExp(searchValue, 'gi');
+    const value = new RegExp(escapeRegExp(searchValue), 'gi');
     searchQuery.push({
       $match: {
         [`${targetField}.MicroscopyType`]: {
@@ -603,13 +604,13 @@ exports.validateImageSearchOptions = (input) => {
       const matchQuery = [
         {
           [`${targetField}.MicroscopyType`]: {
-            $regex: first.trim(),
+            $regex: escapeRegExp(first.trim()),
             $options: 'gi'
           }
         },
         {
           [`${targetField}.MicroscopyType`]: {
-            $regex: second.trim(),
+            $regex: escapeRegExp(second.trim()),
             $options: 'gi'
           }
         }
@@ -625,13 +626,13 @@ exports.validateImageSearchOptions = (input) => {
       const newSampleMatchQuery = [
         {
           [`${newSampleTargetField}.MicroscopyType`]: {
-            $regex: first.trim(),
+            $regex: escapeRegExp(first.trim()),
             $options: 'gi'
           }
         },
         {
           [`${newSampleTargetField}.MicroscopyType`]: {
-            $regex: second.trim(),
+            $regex: escapeRegExp(second.trim()),
             $options: 'gi'
           }
         }

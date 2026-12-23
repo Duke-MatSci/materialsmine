@@ -16,8 +16,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from .prony import compute_complex, compute_relaxation_modulus
-from .shift import hybrid_shift, wlf_log10_shift
-from .tts import MAX_ABS_LOG10_SHIFT
 from .uncertainty import (
     _SIGMA_DISPLAY_CAP, coefficient_bounds, complex_modulus_noise,
     complex_modulus_sigma, relaxation_sigma, sigma_log_coefficients,
@@ -32,8 +30,8 @@ from .uncertainty import (
 # ~2000 points per trace is far denser than any screen resolves.
 _PLOT_MAX_POINTS = 2000
 
-# Figure notices — the fit-quality readout, the decimation warning and the
-# grid-size suggestion — are gray
+# Figure notices — the fit-quality readout, the plateau notice, the
+# decimation warning and the grid-size suggestion — are gray
 # right-aligned captions in paper coordinates above the plot, one per row. They
 # cannot share a row: each runs 85-100 characters, so even anchored to opposite
 # edges they collided in the middle at every width the frontend renders at. Row
@@ -140,8 +138,9 @@ def _annotate_decimation(figs, percent) -> None:
     """
     Stamp a decimation notice onto each figure when plot thinning occurred.
 
-    No-op when percent is None. Stamped after the fit-quality readout, so on
-    the figures that carry both this one takes the row above it: it says the same
+    No-op when percent is None. Stamped after the fit-quality readout
+    and the plateau notice, so on
+    the figures that carry them this one takes the row above them: it says the same
     thing on every slider move, where the readout is the number being watched.
 
     Parameters:
@@ -224,6 +223,26 @@ def _annotate_fit_quality(figs, quality) -> None:
     if not parts:
         return
     _stamp_notice(figs, " | ".join(parts + ["lower is better"]))
+
+
+def _annotate_plateau(figs, quality, E_eq) -> None:
+    """
+    Say so when the fitted equilibrium modulus is above zero but the BIC
+    test cannot tell it from zero.
+
+    Stamped right after the fit-quality readout, so it takes the row above
+    it. No-op when the plateau is pinned at zero or the test did not run.
+
+    Parameters:
+        figs: Iterable of plotly Figures to annotate.
+        quality (_FitQuality): Scores from smooth_prony_fit, or None.
+        E_eq (float): The fitted equilibrium modulus.
+    """
+    if (quality is None or quality.plateau_indistinguishable is not True
+            or not E_eq > 0.0):
+        return
+    _stamp_notice(
+        figs, "equilibrium modulus not distinguishable from zero (BIC)")
 
 
 def _place_tan_delta_axis(fig) -> None:
@@ -342,6 +361,13 @@ def _add_ribbons(fig, facets, name=_CREDIBLE_BAND, color=None) -> None:
 # Display only: the series has no terms out there.
 _DRAW_EXTENSION_DECADES = 1.0
 
+# The code names the modulus E; what the user sees names it G.
+SHOWN_COLUMN = {
+    "E'": "G'", "E''": "G''",
+    'E Storage': 'G Storage', 'E Loss': 'G Loss',
+    'E Storage Error': 'G Storage Error', 'E Loss Error': 'G Loss Error',
+}
+
 # Margin added to each end of a pinned y range, as a fraction of its span.
 _PIN_MARGIN = 0.05
 
@@ -388,15 +414,15 @@ def _pin_y_ranges(fig, lo: float, hi: float) -> None:
 
 def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
     """
-    Build E vs Temperature and tan-delta vs Temperature figures.
+    Build G vs Temperature and tan-delta vs Temperature figures.
 
     Parameters:
         temp_sweep_data (pd.DataFrame): Frame with columns
             ['Temperature', "E'", "E''"]; extra columns are ignored.
 
     Returns:
-        tuple: (fig4, fig41) where fig4 is the E' / E'' line plot in
-        Temperature and fig41 is the E' / tan-delta line plot in Temperature.
+        tuple: (fig4, fig41) where fig4 is the G' / G'' line plot in
+        Temperature and fig41 is the G' / tan-delta line plot in Temperature.
     """
     df_melt = pd.melt(
         temp_sweep_data,
@@ -405,6 +431,7 @@ def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
         var_name='Modulus',
         value_name="Modulus (Pa)",
     )
+    df_melt["Modulus"] = df_melt["Modulus"].replace(SHOWN_COLUMN)
     df_melt["Type"] = "Experiment"
 
     fig4 = px.line(
@@ -417,17 +444,17 @@ def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
 
     df41_concat = df_melt.copy()
     df41_tand = pd.DataFrame()
-    df41_tand["Temperature"] = df41_concat[df41_concat["Modulus"] == "E''"]["Temperature"]
-    df41_tand["Type"] = df41_concat[df41_concat["Modulus"] == "E''"]["Type"]
+    df41_tand["Temperature"] = df41_concat[df41_concat["Modulus"] == "G''"]["Temperature"]
+    df41_tand["Type"] = df41_concat[df41_concat["Modulus"] == "G''"]["Type"]
     df41_tand["Modulus (Pa)"] = (
-        df41_concat[df41_concat["Modulus"] == "E''"]["Modulus (Pa)"].to_numpy() /
-        df41_concat[df41_concat["Modulus"] == "E'"]["Modulus (Pa)"].to_numpy()
+        df41_concat[df41_concat["Modulus"] == "G''"]["Modulus (Pa)"].to_numpy() /
+        df41_concat[df41_concat["Modulus"] == "G'"]["Modulus (Pa)"].to_numpy()
     )
     df41_tand['Modulus'] = 'tan delta'
     df41_concat = pd.concat([df41_concat, df41_tand], ignore_index=True)
 
     fig41 = px.line(
-        df41_concat[df41_concat['Modulus'] != "E''"],
+        df41_concat[df41_concat['Modulus'] != "G''"],
         x="Temperature", y="Modulus (Pa)",
         facet_col='Modulus',
         color="Type", line_dash="Type",
@@ -444,7 +471,7 @@ def _build_temperature_figures(temp_sweep_data: pd.DataFrame) -> tuple:
 def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
                            N_nz: int, covariance=None, noise=None) -> tuple:
     """
-    Build E vs frequency and tan-delta vs frequency figures with Prony overlay.
+    Build G vs frequency and tan-delta vs frequency figures with Prony overlay.
 
     The overlay and its ribbons run _DRAW_EXTENSION_DECADES past
     1/max(tau_i)..1/min(tau_i) on each side; the y ranges are pinned to
@@ -466,19 +493,20 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
             both figures also carry +-1 sigma prediction ribbons.
 
     Returns:
-        tuple: (fig1, fig11) where fig1 is E' / E'' vs Frequency and fig11 is
-        E' / tan-delta vs Frequency.
+        tuple: (fig1, fig11) where fig1 is G Storage / G Loss vs Frequency and
+        fig11 is G Storage / tan-delta vs Frequency.
     """
     complex_df = compute_complex(tau_i, E_i,
                                  extend_decades=_DRAW_EXTENSION_DECADES)
     # Units are not inspected: the fit takes the frequency column as angular
     # frequency, so the axes say rad/s; the moduli keep the units and the
-    # kind of modulus supplied, labelled E and Pa regardless.
+    # kind of modulus supplied, labelled G and Pa regardless.
     x_col, y_col, z_col = df.columns[0], df.columns[1], df.columns[2]
     df_melt = pd.melt(
         df, id_vars=[x_col], value_vars=[y_col, z_col],
         var_name='Modulus', value_name="Modulus (Pa)",
     )
+    df_melt["Modulus"] = df_melt["Modulus"].replace(SHOWN_COLUMN)
     df_melt["Type"] = "Experiment"
 
     cx_x, cx_y, cx_z = complex_df.columns[0], complex_df.columns[1], complex_df.columns[2]
@@ -486,6 +514,7 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
         complex_df, id_vars=[cx_x], value_vars=[cx_y, cx_z],
         var_name='Modulus', value_name="Modulus (Pa)",
     )
+    complex_melt["Modulus"] = complex_melt["Modulus"].replace(SHOWN_COLUMN)
     complex_melt["Type"] = f"{N_nz}-Term Prony"
 
     df_concat = pd.concat([df_melt, complex_melt], ignore_index=True)
@@ -501,17 +530,17 @@ def _build_complex_figures(df: pd.DataFrame, tau_i: np.ndarray, E_i: np.ndarray,
 
     df11_concat = df_concat.copy()
     df11_tand = pd.DataFrame()
-    df11_tand["Frequency"] = df11_concat[df11_concat["Modulus"] == "E Loss"]["Frequency"]
-    df11_tand["Type"] = df11_concat[df11_concat["Modulus"] == "E Loss"]["Type"]
+    df11_tand["Frequency"] = df11_concat[df11_concat["Modulus"] == "G Loss"]["Frequency"]
+    df11_tand["Type"] = df11_concat[df11_concat["Modulus"] == "G Loss"]["Type"]
     df11_tand["Modulus (Pa)"] = (
-        df11_concat[df11_concat["Modulus"] == "E Loss"]["Modulus (Pa)"].to_numpy() /
-        df11_concat[df11_concat["Modulus"] == "E Storage"]["Modulus (Pa)"].to_numpy()
+        df11_concat[df11_concat["Modulus"] == "G Loss"]["Modulus (Pa)"].to_numpy() /
+        df11_concat[df11_concat["Modulus"] == "G Storage"]["Modulus (Pa)"].to_numpy()
     )
     df11_tand['Modulus'] = 'tan delta'
     df11_concat = pd.concat([df11_concat, df11_tand], ignore_index=True)
 
     fig11 = px.line(
-        df11_concat[df11_concat['Modulus'] != "E Loss"],
+        df11_concat[df11_concat['Modulus'] != "G Loss"],
         x="Frequency", y="Modulus (Pa)",
         log_x=True,
         facet_col='Modulus',
@@ -629,7 +658,7 @@ def _build_relaxation_figures(tau_i: np.ndarray, E_i: np.ndarray, N_nz: int,
         spectrum_df, x="Time", y="E",
         log_x=True, log_y=True,
         color="Type", symbol="Type",
-        labels={"Time": "Relaxation Time, 𝜏 (s)", "E": "Prony Coefficient, Eᵢ (Pa)"},
+        labels={"Time": "Relaxation Time, 𝜏 (s)", "E": "Prony Coefficient, gᵢ (Pa)"},
     )
     plateau = solid and E_i[0] > 0
     if plateau:
@@ -701,9 +730,9 @@ def _build_coef_records(tau_i: np.ndarray, E_i: np.ndarray,
             row first.
 
     Returns:
-        list: List of dicts with keys 'i', 'tau_i', 'E_i' — one per nonzero
+        list: List of dicts with keys 'i', 'tau_i', 'g_i' — one per nonzero
         coefficient, with 'i' the original (pre-filter) index. With a
-        covariance, also 'E_i_lower' and 'E_i_upper': the 1-sigma interval
+        covariance, also 'g_i_lower' and 'g_i_upper': the 1-sigma interval
         fig3 draws as error bars, in Pa. A nonzero equilibrium modulus adds
         a last row with 'i' = len(tau_i) and 'tau_i' the string 'inf'; its
         bounds are fig3's long-term-modulus band, collapsed onto E_eq when
@@ -712,180 +741,149 @@ def _build_coef_records(tau_i: np.ndarray, E_i: np.ndarray,
     """
     N = len(tau_i)
     E_terms = np.asarray(E_i, dtype=float)[len(E_i) - N:]
-    coef_df = pd.DataFrame({"tau_i": tau_i, "E_i": E_terms})
+    coef_df = pd.DataFrame({"tau_i": tau_i, "g_i": E_terms})
     if covariance is not None:
         sigma_log = sigma_log_coefficients(covariance)
-        coef_df["E_i_lower"], coef_df["E_i_upper"] = coefficient_bounds(
+        coef_df["g_i_lower"], coef_df["g_i_upper"] = coefficient_bounds(
             E_terms, sigma_log[-N:])
-    coef_df = coef_df[coef_df.E_i != 0].reset_index(drop=False)
+    coef_df = coef_df[coef_df.g_i != 0].reset_index(drop=False)
     coef_df = coef_df.rename(columns={'index': 'i'})
     records = coef_df.to_dict("records")
     if len(E_i) == N + 1 and E_i[0] > 0:
-        row = {'i': N, 'tau_i': 'inf', 'E_i': float(E_i[0])}
+        row = {'i': N, 'tau_i': 'inf', 'g_i': float(E_i[0])}
         if covariance is not None:
             sigma_log_eq = sigma_log[0] if len(sigma_log) == N + 1 else 0.0
-            row['E_i_lower'], row['E_i_upper'] = _plateau_bounds(
+            row['g_i_lower'], row['g_i_upper'] = _plateau_bounds(
                 E_i[0], sigma_log_eq)
         records.append(row)
     return records
 
 
-# Rows in the model-only shift table (no measured temperatures to anchor to,
-# so the dense evaluation grid is thinned to a CSV-friendly size).
-_SHIFT_TABLE_MAX_ROWS = 50
-
-
-def _build_shift_figure(shiftData, shift_model, Tg, TC, C1, C2, Ea, a_T_ref,
-                        data_T_range, chi2_reduced) -> tuple:
+def _build_shift_figure(shiftData, Tg=None, bt_points=None) -> tuple:
     """
     Build the shift-factor figure (a_T vs Temperature, log-y) and its table.
 
     Draws the uploaded shift factors as markers ("Experiment") when a shift
-    file is present, and the WLF or hybrid model as a dashed curve when its
-    parameters are complete — either alone is enough for a figure. The curve
-    is evaluated on a dense grid spanning the union of the shift file's and
-    the viscoelastic data's temperature ranges, and masked to the same
-    |log10 a_T| <= MAX_ABS_LOG10_SHIFT window the transform applies, so a
-    nearby WLF pole shows as a gap instead of distorting the axis (or, for
-    hybrid, raising — see below).
+    file with temperatures is present, or a Booij-Thoone transform's a_T
+    when bt_points is given.
 
     Parameters:
         shiftData: Optional {'Temperature': ..., 'a_T': ...} mapping from
             upload_init(..., 'shift'); falsy for none.
-        shift_model (str): 'WLF', 'hybrid', 'manual', or 'none'/None. Only
-            'WLF' and 'hybrid' can draw a model curve.
-        Tg, TC, C1, C2, Ea: Shift-model parameters; the curve is skipped
-            unless its model's full set is present (Tg/C1/C2 for WLF,
-            TC/C1/C2/Ea for hybrid).
-        a_T_ref (float): Vertical offset for the model curve — the data's
-            shift factor at the model's anchor, co-fitted by
-            fit_wlf_coefficients (at Tg) or fit_hybrid_coefficients (at TC).
-            None falls back to 1.0, which is right when no shift file was
-            fitted (the model is then its own reference) and wrong for a file
-            referenced anywhere else.
-        data_T_range (tuple): (min, max) temperature of the viscoelastic
-            data, or None when no temperature axis exists.
-        chi2_reduced (float): Fit-time reduced chi-squared to stamp on the
-            figure, or None for no stamp. Passed through from the client
-            because only the fit (in /fit-shift/) knows how many parameters
-            were free; recomputing here would use a different dof convention.
+        Tg (float): The Booij-Thoone reference temperature; used only with
+            bt_points.
+        bt_points (tuple): (temperatures, a_T) of a Booij-Thoone transform,
+            one per distinct kept temperature, ascending; see
+            _build_bt_shift_figure, which then draws the figure instead.
 
     Returns:
-        tuple: (fig, records) — the figure (empty go.Figure() when neither
-        markers nor curve are drawable, matching the other conditional
-        figures) and the table rows behind it: at the measured temperatures
-        ({'Temperature', 'a_T (measured)', 'a_T (model)'}) when a shift file
-        is present, else the masked model grid thinned to
-        _SHIFT_TABLE_MAX_ROWS rows of {'Temperature', 'a_T (model)'}. All
-        values are Python floats (the route serializes with stdlib json,
-        which rejects numpy scalars); 'a_T (model)' is None where the model
-        is absent or outside the valid window.
+        tuple: (fig, records) — the figure (empty go.Figure() when nothing
+        is drawable, matching the other conditional figures) and the table
+        rows behind it, the shift file's own {'Temperature', 'a_T'} as
+        Python floats (the route serializes with stdlib json, which rejects
+        numpy scalars).
     """
     T_meas = a_meas = None
     if shiftData:
         shift_df = pd.DataFrame(shiftData)
         # The legacy positional shift form has no Temperature column; without
-        # one there is nowhere on the T axis to put the markers, so only the
-        # model curve (if any) is drawn. The temperature branch synthesizes
-        # the pairing before calling, so its positional markers still appear.
+        # one there is nowhere on the T axis to put the markers. The
+        # temperature branch synthesizes the pairing before calling, so its
+        # positional markers still appear.
         if 'Temperature' in shift_df.columns:
             T_meas = shift_df['Temperature'].to_numpy(dtype=float)
             a_meas = shift_df['a_T'].to_numpy(dtype=float)
-
-    curve_ready = (
-        (shift_model == 'WLF'
-         and Tg is not None and C1 is not None and C2 is not None)
-        or (shift_model == 'hybrid'
-            and TC is not None and C1 is not None and C2 is not None
-            and Ea is not None)
-    )
-
-    def eval_log10(T_arr):
-        """log10(a_T) of the model at T_arr; non-finite/out-of-window -> nan."""
-        if shift_model == 'WLF':
-            with np.errstate(divide='ignore', invalid='ignore'):
-                log10_a = wlf_log10_shift(
-                    T_arr, Tg, C1, C2,
-                    a_T_ref if a_T_ref is not None else 1.0,
-                )
-        else:
-            # hybrid_shift raises ValueError at a hand-entered pole (fitted
-            # parameters cannot reach one: C2 is floored at 1 and its WLF
-            # branch only sees T > TC). No curve is better than a 500.
-            try:
-                log10_a = np.log10(hybrid_shift(
-                    T_arr, TC, C1, C2, Ea,
-                    a_T_ref if a_T_ref is not None else 1.0, True,
-                ))
-            except ValueError:
-                return np.full_like(T_arr, np.nan)
-        return np.where(
-            np.isfinite(log10_a) & (np.abs(log10_a) <= MAX_ABS_LOG10_SHIFT),
-            log10_a, np.nan,
-        )
-
-    frames = []
-    if T_meas is not None:
-        frames.append(pd.DataFrame({
-            'Temperature': T_meas, 'a_T': a_meas, 'Type': 'Experiment',
-        }))
-    model_label = f"{shift_model} fit"
-    grid_log10 = None
-    if curve_ready:
-        spans = [(float(np.min(T_meas)), float(np.max(T_meas)))] \
-            if T_meas is not None else []
-        if data_T_range is not None:
-            spans.append((float(data_T_range[0]), float(data_T_range[1])))
-        if spans:
-            grid = np.linspace(min(lo for lo, _ in spans),
-                               max(hi for _, hi in spans), 200)
-            grid_log10 = eval_log10(grid)
-            keep = np.isfinite(grid_log10)
-            if np.any(keep):
-                frames.append(pd.DataFrame({
-                    'Temperature': grid[keep],
-                    'a_T': 10.0 ** grid_log10[keep],
-                    'Type': model_label,
-                }))
-            else:
-                grid_log10 = None
-
-    if not frames:
+    if bt_points is not None:
+        return _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg)
+    if T_meas is None:
         return go.Figure(), []
 
+    fig = _plot_shift_frames([pd.DataFrame({
+        'Temperature': T_meas, 'a_T': a_meas, 'Type': 'Experiment',
+    })])
+    fig.update_traces(mode='markers', selector=dict(name='Experiment'))
+    records = [{'Temperature': float(t), 'a_T': float(a)}
+               for t, a in zip(T_meas, a_meas)]
+    return fig, records
+
+
+_BT_LABEL = 'Booij–Thoone'
+
+
+def _plot_shift_frames(frames):
+    """
+    The shift figure's log-y a_T vs Temperature plot of frames, each row
+    of which names its trace in 'Type'.
+    """
     fig = px.line(
         pd.concat(frames, ignore_index=True),
         x='Temperature', y='a_T',
         log_y=True,
-        color='Type', line_dash='Type',
-        line_dash_map={'Experiment': 'solid', model_label: 'dash'},
+        color='Type',
         labels={'Temperature': 'Temperature (C)',
                 # Plotly renders HTML in axis titles, so the subscript can be
                 # a real capital T (the tab label makes do with Unicode ₜ).
                 'a_T': 'Shift Factor, a<sub>T</sub>'},
     )
-    fig.update_traces(mode='markers', selector=dict(name='Experiment'))
     fig.update_layout(
         autosize=False, margin=dict(l=80, r=60, t=60, b=80),
         legend_title='Type',
     )
     fig.update_yaxes(exponentformat='power')
-    if chi2_reduced is not None:
-        _stamp_notice((fig,), f"misfit (χ²/ν) = {chi2_reduced:.3g} | lower is better")
+    return fig
 
+
+def _reference_scale(T_meas, a_meas, T_ref):
+    """
+    The measured table's a_T at T_ref, interpolated in log10 a_T, or None
+    when the table does not reach T_ref (inclusive) with a usable row.
+    Rows with a non-positive or non-finite a_T are ignored and repeated
+    temperatures are averaged in log10 a_T.
+    """
+    usable = np.isfinite(T_meas) & np.isfinite(a_meas) & (a_meas > 0)
+    if T_ref is None or not np.any(usable):
+        return None
+    T_u, inverse = np.unique(T_meas[usable], return_inverse=True)
+    log_a = (np.bincount(inverse, weights=np.log10(a_meas[usable]))
+             / np.bincount(inverse))
+    if not T_u[0] <= T_ref <= T_u[-1]:
+        return None
+    return float(10.0 ** np.interp(T_ref, T_u, log_a))
+
+
+def _build_bt_shift_figure(T_meas, a_meas, bt_points, Tg):
+    """
+    The shift figure and table of a Booij-Thoone transform.
+
+    BT's a_T is drawn as markers at the sweep's kept temperatures, with no
+    curve between them, and the table is those points as {'Temperature',
+    'a_T'}, so it reads back as a shift-factor file. A measured table
+    (T_meas, a_meas), shown for comparison only, is drawn as its own
+    markers, and BT's markers are multiplied for display by the table's
+    a_T at Tg so both share one reference; when the table does not reach
+    Tg, BT is drawn unscaled with a notice.
+    """
+    T_bt = np.asarray(bt_points[0], dtype=float)
+    a_bt = np.asarray(bt_points[1], dtype=float)
+    records = [{'Temperature': float(t), 'a_T': float(a)}
+               for t, a in zip(T_bt, a_bt)]
+    frames, scale, unaligned = [], 1.0, False
     if T_meas is not None:
-        model_at_meas = eval_log10(T_meas) if curve_ready \
-            else np.full_like(T_meas, np.nan)
-        records = [
-            {'Temperature': float(t), 'a_T (measured)': float(m),
-             'a_T (model)': None if np.isnan(v) else float(10.0 ** v)}
-            for t, m, v in zip(T_meas, a_meas, model_at_meas)
-        ]
-    else:
-        keep = np.isfinite(grid_log10)
-        step = max(1, int(np.ceil(np.count_nonzero(keep) / _SHIFT_TABLE_MAX_ROWS)))
-        records = [
-            {'Temperature': float(t), 'a_T (model)': float(10.0 ** v)}
-            for t, v in zip(grid[keep][::step], grid_log10[keep][::step])
-        ]
+        frames.append(pd.DataFrame({
+            'Temperature': T_meas, 'a_T': a_meas, 'Type': 'Experiment',
+        }))
+        found = _reference_scale(T_meas, a_meas, Tg)
+        if found is None:
+            unaligned = True
+        else:
+            scale = found
+    frames.append(pd.DataFrame({
+        'Temperature': T_bt, 'a_T': scale * a_bt, 'Type': _BT_LABEL,
+    }))
+    fig = _plot_shift_frames(frames)
+    fig.update_traces(mode='markers')
+    if unaligned:
+        _stamp_notice((fig,), (
+            f"the shift-factor file does not reach the reference temperature "
+            f"{Tg:g} °C, so it and Booij–Thoone are not aligned"))
     return fig, records

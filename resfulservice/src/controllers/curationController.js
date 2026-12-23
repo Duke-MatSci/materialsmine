@@ -9,7 +9,7 @@ const CH = require('../utils/curation-utility'); // Curation Helper
 const Builder = require('../utils/curation-builder');
 const FileManager = require('../utils/fileManager');
 const BaseSchemaObject = require('../../config/xlsx.json');
-const { NP_BASE, MM_BASE } = require('../../config/constant');
+const { NP_BASE } = require('../../config/constant');
 const { manageServiceRequest } = require('./managedServiceController');
 const { errorWriter, successWriter } = require('../utils/logWriter');
 const latency = require('../middlewares/latencyTimer');
@@ -33,8 +33,7 @@ const JobsController = require('./jobs');
 const FileStorage = require('../middlewares/fileStorage');
 const FileController = require('./fileController');
 const { loadViscoelasticPropPipeline } = require('../pipelines/xml-pipeline');
-const elasticSearch = require('../utils/elasticSearch');
-
+const escapeRegExp = require('../utils/escapeRegExp');
 exports.curateXlsxSpreadsheet = async (req, res, next) => {
   const { user, logger, query } = req;
   logger.info('curateXlsxSpreadsheet Function Entry:');
@@ -160,21 +159,25 @@ exports.curateXlsxSpreadsheet = async (req, res, next) => {
 
     let datasets;
     if (query.dataset) {
-      datasets = await DatasetId.findOne({ _id: query.dataset });
+      const datasetFilter = user?.roles !== userRoles.isAdmin
+        ? { _id: query.dataset, user: user._id }
+        : { _id: query.dataset };
+      datasets = await DatasetId.findOne(datasetFilter);
     } else {
       const citationPrefix = result.Control_ID?.charAt(0);
       const pubYear = result.Control_ID.match(/_(\d{4})\.xml/)?.[1];
       const authorName = result.Control_ID?.match(/S\d+_(.*?)_\d{4}\.xml/)?.[1];
 
       const regex = new RegExp(
-        `^${citationPrefix}\\d*_S\\d*_${authorName}_${pubYear}`,
+        `^${escapeRegExp(citationPrefix)}\\d*_S\\d*_${escapeRegExp(authorName || '')}_${escapeRegExp(pubYear || '')}`,
         'i'
       );
 
+      const titleFilter = typeof requiredFields?.title === 'string' ? requiredFields.title : String(requiredFields?.title ?? '');
       const existingCuration = await CuratedSamples.findOne({
         user: user._id,
         'object.Control_ID': { $regex: regex },
-        'object.DATA_SOURCE.Citation.CommonFields.Title': requiredFields?.title
+        'object.DATA_SOURCE.Citation.CommonFields.Title': titleFilter
       });
 
       if (existingCuration) {
@@ -285,8 +288,9 @@ const validateCurationPayload = (req, xlsxFile) => {
   const { query } = req;
   let errorMessage;
   if (query?.isBaseObject) {
-    if (!req.body?.curatedjsonObject) {
-      errorMessage = 'Base Schema curation object not sent';
+    const obj = req.body?.curatedjsonObject;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || Object.keys(obj).length === 0) {
+      errorMessage = 'Base Schema curation object not sent or empty';
     }
   } else {
     if (!xlsxFile) {
@@ -336,14 +340,15 @@ async function generateControlId(requiredFields, user, datasetId) {
   try {
     let { citationType, publicationYear, author, title } = requiredFields;
 
+    if (title && typeof title !== 'string') title = String(title);
     const citationPrefix = citationType === 'lab-generated' ? 'E' : 'L';
-    publicationYear = publicationYear ?? new Date().getFullYear();
+    publicationYear = parseInt(publicationYear, 10) || new Date().getFullYear();
     const authorName = author?.length
-      ? author[0].split(/[,\s]+/)[0]
+      ? String(author[0]).split(/[,\s]+/)[0]
       : 'unknown';
 
     const regex = new RegExp(
-      `^${citationPrefix}\\d*_S\\d*_${authorName}_${publicationYear}`,
+      `^${citationPrefix}\\d*_S\\d*_${escapeRegExp(authorName)}_${publicationYear}`,
       'i'
     );
 
@@ -772,14 +777,19 @@ exports.getCurationXml = async (req, res, next) => {
   const { controlID } = params;
 
   try {
-    const regex = new RegExp(controlID, 'i');
+    const escapedId = escapeRegExp(controlID);
+    const regex = new RegExp(escapedId, 'i');
 
     // Perform searches on both collections simultaneously using Promise.all
     const [curatedSample, xmlData] = await Promise.all([
-      CuratedSamples.findOne({ 'object.Control_ID': { $regex: regex } }, null, {
-        lean: true
-      }),
-      XmlData.findOne({ title: { $regex: regex } }, null, { lean: true })
+      CuratedSamples.findOne({
+        'object.Control_ID': { $regex: regex },
+        entityState: 'Approved'
+      }, null, { lean: true }),
+      XmlData.findOne({
+        title: { $regex: regex },
+        entityState: 'IngestSuccess'
+      }, null, { lean: true })
     ]);
 
     // Determine which result to use based on availability
@@ -1841,9 +1851,11 @@ exports.approveCuration = async (req, res, next) => {
       }
     };
 
+    const ownerField = isNew ? 'user' : 'iduser';
+    const ownerFilter = isAdmin ? {} : { [ownerField]: user._id };
     const options = { new: true, lean: true };
     const curation = await model.findOneAndUpdate(
-      { _id: curationId },
+      { _id: curationId, ...ownerFilter },
       update,
       options
     );
@@ -1958,6 +1970,7 @@ exports.curationRehydration = async (req, res, next) => {};
  * @param {Object} res - The response object
  * @param {Function} next - The next middleware function
  * @returns {Object} - The ETL result containing processed and failed items
+ *   and the records' unit issues
  * @example
  * POST /api/curation/etl
  * Body:
@@ -2004,6 +2017,7 @@ exports.curationETL = async (req, res, next) => {
 
     const processed = [];
     const failed = [];
+    const issues = [];
 
     for (const src of items) {
       let idForFailure = null;
@@ -2024,6 +2038,14 @@ exports.curationETL = async (req, res, next) => {
           // const tmp = path.join(req.env?.FILES_DIRECTORY, `pnc-${id}.xml`); // Not used currently because of the line below
           // const v = await CH.validateXmlAgainstXsd(tmp, xml, xsdUrl);
           const v = { ok: true, errors: [] }; // TODO: XSD validation temporarily disabled
+          // Before enabling this, update the upstream schema
+          // (Duke-MatSci/nanomine-schema, the PNC_schema_031822.xsd that
+          // the Dockerfiles download over schemas/xsd-schema.xsd):
+          // - allow an optional, repeatable `comment` element, last in each
+          //   value type; the builder publishes it as rdfs:comment;
+          // - add the QUDT symbol (°C, s, min, h, d, ...) to each enumerated
+          //   unit type next to the spelling it stands for, so records
+          //   respelled for QUDT unit links stay valid.
           if (!v.ok) {
             try {
               const sniff = await parseStringPromise(xml, {
@@ -2060,9 +2082,10 @@ exports.curationETL = async (req, res, next) => {
         });
 
         // Transform → nanopub
-        const { nanopubId, nanopub, assertionId } =
+        const { nanopubId, nanopub, assertionId, issues: recordIssues } =
           await Builder.transformXmlToNanopub(parsed, req.logger);
         sampleIdForFailure = nanopubId;
+        issues.push(...recordIssues);
 
         // Serialize → SHACL validate → changelog (shared logic)
         const { success, result, failure } = await Builder.serializeAndValidate(
@@ -2112,7 +2135,8 @@ exports.curationETL = async (req, res, next) => {
       processedCount: processed.length,
       failedCount: failed.length,
       processed,
-      failed
+      failed,
+      issues
     });
   } catch (err) {
     return next(errorWriter(req, err, 'curationETL', 500));
@@ -2157,7 +2181,8 @@ exports.sddCurationETL = async (req, res, next) => {
       assertionId,
       remainingBatches,
       totalBatches,
-      _batchMeta
+      _batchMeta,
+      issues
     } = await Builder.transformSddToNanopub(nanopubSkeleton, logger);
 
     const isMultiBatch = totalBatches > 1;
@@ -2244,14 +2269,15 @@ exports.sddCurationETL = async (req, res, next) => {
           error: true,
           batch: 1,
           total: totalBatches,
-          failure: batch1Result.failure
+          failure: batch1Result.failure,
+          issues
         });
         return res.end();
       }
       latency.latencyCalculator(res);
       return res
         .status(400)
-        .json({ ok: false, failed: [batch1Result.failure] });
+        .json({ ok: false, failed: [batch1Result.failure], issues });
     }
 
     if (isMultiBatch) {
@@ -2296,7 +2322,8 @@ exports.sddCurationETL = async (req, res, next) => {
             error: true,
             batch: batchNum,
             total: totalBatches,
-            failure: batchResult.failure
+            failure: batchResult.failure,
+            issues
           });
           return res.end();
         }
@@ -2326,18 +2353,16 @@ exports.sddCurationETL = async (req, res, next) => {
       logger.error('sddCurationETL(): Changelog failed (non-fatal)', clErr);
     }
 
-    // Index into Elasticsearch (non-fatal)
     const finalPayload = buildFinalPayload();
-    await elasticSearch.indexDataset(req, finalPayload);
 
     // --- Final response ---
     if (isMultiBatch) {
-      sendSSE({ done: true, ...finalPayload });
+      sendSSE({ done: true, ...finalPayload, issues });
       return res.end();
     }
 
     latency.latencyCalculator(res);
-    return res.status(200).json(finalPayload);
+    return res.status(200).json({ ...finalPayload, issues });
   } catch (err) {
     if (res.headersSent) {
       try {
@@ -2614,144 +2639,6 @@ exports.deleteDataset = async (req, res, next) => {
         req,
         error?.message ?? 'Failed to delete dataset',
         'deleteDataset',
-        500
-      )
-    );
-  }
-};
-
-exports.submitDatasetToKG = async (req, res, next) => {
-  const { logger, body } = req;
-  logger.info('submitDatasetToKG(): Function Entry');
-  const { id } = req.params;
-
-  if (!id) {
-    return next(
-      errorWriter(req, 'Dataset id is required', 'submitDatasetToKG', 400)
-    );
-  }
-
-  const { label, description, doi, organization, distribution, thumbnail } =
-    body || {};
-
-  if (!distribution || !distribution.length) {
-    return next(
-      errorWriter(
-        req,
-        'Dataset must have at least one distribution file',
-        'submitDatasetToKG',
-        400
-      )
-    );
-  }
-
-  try {
-    const npId = `${NP_BASE}${id}`;
-    const resId = `${MM_BASE}pnc/${id}`;
-
-    const distrLDs = (
-      Array.isArray(distribution) ? distribution : [distribution]
-    ).map((url) => {
-      const urlObj = new URL(url, 'http://localhost');
-      const fileName = decodeURIComponent(
-        urlObj.pathname.split('/').pop() || url
-      );
-      return { '@id': url, 'rdfs:label': fileName };
-    });
-
-    const distributionLd = {
-      'mm:hasDistribution': {
-        '@id': `${resId}/attr/distribution`,
-        'dcat:distribution': distrLDs
-      }
-    };
-
-    let depictionLd = null;
-    if (thumbnail) {
-      const thumbName = decodeURIComponent(
-        new URL(thumbnail, 'http://localhost').pathname.split('/').pop() || ''
-      );
-      depictionLd = {
-        'mm:hasDepiction': {
-          '@id': `${resId}/attr/depiction`,
-          'foaf:depiction': [
-            {
-              '@id': `${resId}/attr/depiction/file`,
-              '@type': 'purl:File',
-              'rdfs:label': thumbName,
-              'dcat:accessURL': thumbnail
-            }
-          ]
-        }
-      };
-    }
-
-    const orgs = (organization || []).map((name) => ({ name }));
-    const contactPoint = req.user
-      ? {
-          firstName: req.user.givenName || '',
-          lastName: req.user.surName || '',
-          cpEmail: req.user.email || ''
-        }
-      : {};
-
-    const nanopubSkeleton = {
-      id: npId,
-      title: label || '',
-      description: description || '',
-      doi: doi || '',
-      datePub: null,
-      organizations: orgs,
-      contactPoint,
-      distribution: distributionLd,
-      depiction: depictionLd
-    };
-
-    const { nanopubId, nanopub, assertionId } =
-      await Builder.transformSddToNanopub(nanopubSkeleton, logger);
-
-    const { success, result, failure } = await Builder.serializeAndValidate({
-      nanopubId,
-      nanopub,
-      assertionId,
-      output: 'jsonld',
-      inference: 'rdfs',
-      resolveUrls: true,
-      id,
-      req,
-      res,
-      next,
-      createChangeLogCb: exports.createChangeLog
-    });
-
-    if (!success) {
-      latency.latencyCalculator(res);
-      return res.status(400).json({ ok: false, failed: [failure] });
-    }
-
-    await elasticSearch.indexDataset(req, {
-      description: description || '',
-      identifier: npId,
-      label: label || '',
-      thumbnail: thumbnail || '',
-      doi: doi || '',
-      organization: organization || [],
-      distribution: distribution || []
-    });
-
-    successWriter(
-      req,
-      { message: 'Dataset submitted to knowledge graph' },
-      'submitDatasetToKG'
-    );
-    latency.latencyCalculator(res);
-    return res.status(200).json({ ok: true, result });
-  } catch (error) {
-    next(
-      errorWriter(
-        req,
-        error?.message ?? 'Failed to submit dataset to knowledge graph',
-        'submitDatasetToKG',
         500
       )
     );

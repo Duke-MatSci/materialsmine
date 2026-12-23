@@ -8,10 +8,21 @@ const userMutation = {
     if (!isAuthenticated) return errorFormater('not authenticated', 401);
 
     try {
-      if (input.roles && user.roles !== userRoles.isAdmin) { return errorFormater('Only admin can upgrade user roles', 409); }
+      const isAdmin = user.roles === userRoles.isAdmin;
+      const isSelf = String(user._id) === String(input._id);
+
+      if (input.roles && !isAdmin) { return errorFormater('Only admin can upgrade user roles', 409); }
+      if (!isSelf && !isAdmin) { return errorFormater('You can only update your own profile', 403); }
+
+      const allowedFields = { _id: input._id };
+      if (input.alias !== undefined) allowedFields.alias = input.alias;
+      if (input.givenName !== undefined) allowedFields.givenName = input.givenName;
+      if (input.surName !== undefined) allowedFields.surName = input.surName;
+      if (isAdmin && input.roles !== undefined) allowedFields.roles = input.roles;
+
       const updatedUser = await User.findOneAndUpdate(
-        { _id: input._id },
-        { $set: input },
+        { _id: allowedFields._id },
+        { $set: allowedFields },
         { lean: true, new: true }
       ).select('-apiAccess');
       if (!updatedUser) return errorFormater('user not found', 404);

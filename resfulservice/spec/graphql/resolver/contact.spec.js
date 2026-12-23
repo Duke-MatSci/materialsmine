@@ -41,7 +41,8 @@ describe('Contact Resolver Unit Tests:', function () {
         .stub(Contact.prototype, 'save')
         .callsFake(() => ({ ...mockContact, _id: 'akdn9wqkn' }));
 
-      const contact = await submitContact({}, { input }, { req });
+      const contactInput = { ...mockContact };
+      const contact = await submitContact({}, { input: contactInput }, { req });
 
       expect(contact).to.have.property('email');
     });
@@ -49,7 +50,8 @@ describe('Contact Resolver Unit Tests:', function () {
     it('should throw a 500 error', async () => {
       sinon.stub(Contact.prototype, 'save').throws();
 
-      const result = await submitContact({}, { input }, { req });
+      const contactInput = { ...mockContact };
+      const result = await submitContact({}, { input: contactInput }, { req });
 
       expect(result).to.have.property('extensions');
       expect(result.extensions.code).to.be.equal(500);
@@ -117,10 +119,11 @@ describe('Contact Resolver Unit Tests:', function () {
       sinon.stub(Contact, 'find').returns(mockUserContact);
       sinon.stub(mockUserContact, 'lean').returnsThis();
 
+      const contactEmail = 'test@example.com';
       const userContacts = await getUserContacts(
         {},
-        { input },
-        { req, isAuthenticated: true }
+        { input: { email: contactEmail } },
+        { req, user: { email: contactEmail }, isAuthenticated: true }
       );
 
       expect(userContacts).to.have.property('data');
@@ -140,10 +143,11 @@ describe('Contact Resolver Unit Tests:', function () {
     it('should return a 500 error', async () => {
       sinon.stub(Contact, 'countDocuments').throws();
 
+      const contactEmail = 'test@example.com';
       const result = await getUserContacts(
         {},
-        { input },
-        { req, isAuthenticated: true }
+        { input: { email: contactEmail } },
+        { req, user: { email: contactEmail }, isAuthenticated: true }
       );
 
       expect(result).to.have.property('extensions');

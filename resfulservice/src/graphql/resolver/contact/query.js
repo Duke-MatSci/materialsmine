@@ -11,8 +11,16 @@ const contactQuery = {
       return errorFormater('not authenticated', 401);
     }
     try {
-      const pagination = paginator(await Contact.countDocuments(input));
-      const data = await Contact.find(input).lean();
+      const isAdmin = user?.roles === userRoles.isAdmin;
+      const email = typeof input?.email === 'string' ? input.email : null;
+
+      if (!isAdmin && (!email || email !== user?.email)) {
+        return errorFormater('You can only view your own contacts', 403);
+      }
+
+      const filter = email ? { email } : {};
+      const pagination = paginator(await Contact.countDocuments(filter));
+      const data = await Contact.find(filter).lean();
       return Object.assign(pagination, { data });
     } catch (error) {
       return errorFormater(error.message, 500);

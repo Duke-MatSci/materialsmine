@@ -10,7 +10,9 @@ exports.getInternal = (req, res, next) => {
   try {
     decodedToken = jwtService.decodeToken(req, isInternal);
   } catch (err) {
-    throw errorWriter(req, err, 'getInternal()', 500);
+    // decodeToken() classifies the failure: 401 when the token itself is at
+    // fault (expired, malformed, bad signature), 500 for anything else.
+    throw errorWriter(req, err, 'getInternal()', err.statusCode);
   }
   req.internal = decodedToken;
   next();

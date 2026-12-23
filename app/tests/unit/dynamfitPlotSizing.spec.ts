@@ -11,6 +11,9 @@ import {
   DEFAULT_MARGIN,
   targetPlotHeight,
   MIN_PLOT_AREA_HEIGHT,
+  FIGURE_BOTTOM_GAP,
+  STACKED_LAYOUT_WIDTH,
+  figureRoom,
   buildLayout,
   NARROW_WIDTH,
   LEGEND_DROP_PX,
@@ -218,6 +221,9 @@ describe('splitChart', () => {
   });
 });
 
+// The third argument of the sizing rules is the room in px figureRoom gives: at desktop widths, from the figure's top on the page's
+// first screen to the bottom of the window. At 1920×940 the Complex figure starts 364 px down
+// (576 px of room) and the Relaxation figure, with no notices above it, 342 px down (598 px).
 describe('targetPlotHeight', () => {
   it('makes the plot area 0.6 of its width when the window has room', () => {
     expect(targetPlotHeight(700, 140, 2000)).toBeCloseTo(420);
@@ -227,32 +233,61 @@ describe('targetPlotHeight', () => {
     expect(targetPlotHeight(300, 140, 2000)).toBe(260);
   });
 
-  it('caps the plot area so it and its margins fill at most 0.7 of the window', () => {
-    // 0.7 × 900 = 630 px for the whole figure, less 140 px of margins.
-    expect(targetPlotHeight(1400, 140, 900)).toBeCloseTo(490);
+  it('caps the plot area so the figure ends 24 px above the window bottom', () => {
+    // 576 px of room, less the 24 px gap, leaves 552 px for the figure and 412 px for its plot.
+    expect(targetPlotHeight(1400, 140, 576)).toBeCloseTo(412);
+    expect(targetPlotHeight(1400, 140, 576) + 140).toBeCloseTo(576 - FIGURE_BOTTOM_GAP);
+  });
+
+  it('gives a figure that starts lower on the screen a shorter plot area', () => {
+    expect(targetPlotHeight(1400, 140, 576)).toBeCloseTo(412);
+    expect(targetPlotHeight(1400, 140, 598)).toBeCloseTo(434);
   });
 
   it('keeps the 260 px floor when the window cap falls below it', () => {
-    // The cap would be 0.7 × 300 − 140 = 70 px; the page scrolls instead.
+    // The cap would be 300 − 24 − 140 = 136 px; the page scrolls instead.
     expect(targetPlotHeight(700, 140, 300)).toBe(260);
   });
 
   it('follows the width in a tall window and the cap in a short one', () => {
     expect(targetPlotHeight(1000, 140, 2000)).toBeCloseTo(600);
-    expect(targetPlotHeight(1000, 140, 900)).toBeCloseTo(490);
+    expect(targetPlotHeight(1000, 140, 576)).toBeCloseTo(412);
   });
 
   it('gives the plot area less height when the margins grow under a window cap', () => {
-    expect(targetPlotHeight(1400, 240, 900)).toBeCloseTo(390);
+    expect(targetPlotHeight(1400, 240, 576)).toBeCloseTo(312);
   });
 
   it('returns the ratio height when it lands exactly on the window cap', () => {
-    // 0.6 × 1000 = 600 and 0.7 × 1000 − 100 = 600.
-    expect(targetPlotHeight(1000, 100, 1000)).toBeCloseTo(600);
+    // 0.6 × 1000 = 600 and 724 − 24 − 100 = 600.
+    expect(targetPlotHeight(1000, 100, 724)).toBeCloseTo(600);
   });
 
-  it('keeps the floor when the margins alone exceed the window share', () => {
+  it('keeps the floor when the margins alone exceed the room in the window', () => {
     expect(targetPlotHeight(1400, 800, 900)).toBe(MIN_PLOT_AREA_HEIGHT);
+  });
+});
+
+describe('figureRoom', () => {
+  it("gives a desktop figure the room from its first-screen top to the window's bottom", () => {
+    // 1920×940 with the figure starting 462 px down on the first screen.
+    expect(figureRoom(1920, 940, 462)).toBe(478);
+  });
+
+  it('gives a figure under a stacked settings panel the whole window height', () => {
+    // At 768×1024 the settings panel sits above the plots, so the figure starts at 1012 px,
+    // past the first screen; it gets one window to fit in once the user scrolls to it.
+    expect(figureRoom(768, 1024, 1012)).toBe(1024);
+  });
+
+  it('sizes a figure under a stacked settings panel by the ratio, not the floor', () => {
+    expect(targetPlotHeight(700, 100, figureRoom(768, 1024, 1012))).toBeCloseTo(420);
+  });
+
+  it('stacks below a 960 px window width and measures from the top at it', () => {
+    expect(figureRoom(959, 1024, 500)).toBe(1024);
+    expect(figureRoom(960, 1024, 500)).toBe(524);
+    expect(figureRoom(STACKED_LAYOUT_WIDTH, 1024, 500)).toBe(524);
   });
 });
 
@@ -279,15 +314,15 @@ describe('buildLayout', () => {
   const overrideFields = { orientation: 'h', x: 0, xanchor: 'left', yanchor: 'top' };
 
   it('sizes a wide figure by the plot-area ratio when the window has room', () => {
-    // Plot width 860 gives 516 px under a cap of 0.7 × 900 − 100 = 530.
-    const layout = buildLayout(base(), 940, 900);
+    // Plot width 860 gives 516 px under a cap of 650 − 24 − 100 = 526.
+    const layout = buildLayout(base(), 940, 650);
     expect(layout.width).toBe(940);
     expect(layout.height).toBe(616);
   });
 
   it('sizes a figure by the window cap when the window is short', () => {
-    // The ratio would give 516 px; the cap is 0.7 × 800 − 100 = 460.
-    expect(buildLayout(base(), 940, 800).height).toBe(560);
+    // The ratio would give 516 px; the cap is 576 − 24 − 100 = 452.
+    expect(buildLayout(base(), 940, 576).height).toBe(552);
   });
 
   it('keeps the plot area at its floor for a very narrow figure', () => {
@@ -376,13 +411,13 @@ describe('buildLayout', () => {
   });
 
   it('returns a copy that a draw can write into without touching the base', () => {
-    for (const [width, viewportHeight] of [
+    for (const [width, room] of [
       [940, 900],
       [587, 800],
     ]) {
       const layout = base();
       const before = JSON.parse(JSON.stringify(layout));
-      const result = buildLayout(layout, width, viewportHeight);
+      const result = buildLayout(layout, width, room);
       result.xaxis.range = [0, 1];
       result.legend.x = 5;
       result.legend.title.text = 'changed';
@@ -400,7 +435,7 @@ describe('heightCorrection', () => {
   const drawn = { w: 483, h: 280, t: 60, b: 119, l: 64, r: 40 };
 
   it('grows the figure by the plot-area shortfall and drops a legend below 64 px under it', () => {
-    // The cap is 0.7 × 800 − 179 = 381, so the plot area wants 0.6 × 483 = 289.8 px.
+    // The cap is 800 − 24 − 179 = 597, so the plot area wants 0.6 × 483 = 289.8 px.
     const correction = heightCorrection(drawn, 459, 800, true);
     expect(correction?.height).toBe(469);
     expect(correction?.['legend.y']).toBeCloseTo(-64 / 289.8, 6);
@@ -412,12 +447,13 @@ describe('heightCorrection', () => {
   });
 
   it('shrinks the figure when its plot area came out taller than the window cap allows', () => {
-    // The ratio would ask 0.6 × 700 = 420 px; the cap from the drawn margins is 381 px.
+    // The ratio would ask 0.6 × 700 = 420 px; the cap from the drawn margins is
+    // 576 − 24 − 179 = 373 px, so the figure ends 24 px above the window bottom.
     const size = { w: 700, h: 400, t: 60, b: 119 };
-    expect(heightCorrection(size, 579, 800, false)).toStrictEqual({ height: 560 });
-    const correction = heightCorrection(size, 579, 800, true);
-    expect(correction?.height).toBe(560);
-    expect(correction?.['legend.y']).toBeCloseTo(-64 / 381, 6);
+    expect(heightCorrection(size, 579, 576, false)).toStrictEqual({ height: 552 });
+    const correction = heightCorrection(size, 579, 576, true);
+    expect(correction?.height).toBe(552);
+    expect(correction?.['legend.y']).toBeCloseTo(-64 / 373, 6);
   });
 
   it('grows a narrow plot area to the 260 px floor and places the legend for that height', () => {
@@ -445,5 +481,17 @@ describe('heightCorrection', () => {
     expect(heightCorrection({ w: 300, h: 257.6, t: 60, b: 119 }, 437, 800, false)).toStrictEqual({
       height: 439,
     });
+  });
+});
+
+describe('buildLayout and heightCorrection', () => {
+  it('leave a capped figure at its height once Plotly widens its bottom margin', () => {
+    // The first draw caps the figure at 576 − 24 = 552 px. Plotly then widens the bottom margin
+    // from 40 to 119 px, leaving 373 px of plot area, which is what the same cap allows.
+    const base = { margin: { t: 60, b: 40, l: 40, r: 40 } };
+    const height = buildLayout(base, 1200, 576).height;
+    expect(height).toBe(552);
+    const drawn = { w: 1120, h: height - 60 - 119, t: 60, b: 119 };
+    expect(heightCorrection(drawn, height, 576, false)).toBeNull();
   });
 });

@@ -15,10 +15,10 @@ import os
 os.environ['OPENBLAS_NUM_THREADS'] = '1'
 import sys
 import base64
-import inspect
 import json
 import re
 import numpy as np
+import pandas as pd
 from unittest.mock import patch
 
 # Append the directory above 'tests' to sys.path to find the 'app' module
@@ -27,13 +27,15 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '.
 from app.trive.prony import compute_complex, prony_basis, prony_terms_for_span
 from app.trive.quality import _FitQuality
 from app.trive.fit import smooth_prony_fit
-from app.trive.shift import wlf_shift, inverse_wlf_shift, inverse_hybrid_shift
-from app.trive.tts import MAX_ABS_LOG10_SHIFT
+from app.trive.tts import tts_temperature_to_frequency_V2
 from app.trive.figures import (
     _PLOT_MAX_POINTS, _build_coef_records, _build_complex_figures,
     _build_relaxation_figures,
 )
-from app.trive import RELATIVE_ERROR_DEFAULT
+from app.trive import (
+    RELATIVE_ERROR_DEFAULT, booij_thoone_log10_shift, booij_thoone_window,
+    estimate_tg,
+)
 from app.trive.chart import update_line_chart
 from app.trive.uncertainty import (
     _SIGMA_DISPLAY_CAP, complex_modulus_sigma,
@@ -46,12 +48,52 @@ from app.config import Config
 from app.utils.util import upload_init
 
 from ._figure_lines import (
-    facet_axes, figure_json, names_number, notices, trace_x, vertical_lines,
+    facet_axes, figure_json, names_number, notices, panel_values,
+    states_count, trace_x, trace_y, vertical_lines,
 )
 from ._paths import DYNAMFIT_DIR, TRIVE_FILES_DIR
 from ._resolution_oracle import (
     SUGGESTION, exact_probe_terms, fires, run_chart, suggestions,
 )
+
+
+def _shift_table():
+    """A shift-factor table for tests that need a transform but not a
+    particular one: log10 a_T falls from 6 at -20 C to -6 at 80 C."""
+    T = np.linspace(-20.0, 80.0, 21)
+    return {'Temperature': T, 'a_T': 10.0 ** np.linspace(6.0, -6.0, len(T))}
+
+
+def _series_moduli(coef_records, omega):
+    """(storage, loss) at omega of the Prony series a coefficient table
+    states: g_eq + sum g_i (w tau_i)^2 / (1 + (w tau_i)^2) and
+    sum g_i w tau_i / (1 + (w tau_i)^2)."""
+    terms = [r for r in coef_records if r['tau_i'] != 'inf']
+    g_eq = sum(r['g_i'] for r in coef_records if r['tau_i'] == 'inf')
+    g = np.array([r['g_i'] for r in terms])
+    wt = np.outer(omega, [r['tau_i'] for r in terms])
+    return g_eq + (wt ** 2 / (1 + wt ** 2)) @ g, (wt / (1 + wt ** 2)) @ g
+
+
+# The spectrum's y label: absolute Prony coefficients g_i, in Pa.
+_SPECTRUM_LABEL = 'Prony Coefficient, gᵢ (Pa)'
+
+
+def _facet_titles(fig):
+    """The panel titles plotly express writes, 'Modulus=<value>'."""
+    return {a.get('text') for a in
+            figure_json(fig)['layout'].get('annotations', None) or []
+            if (a.get('text') or '').startswith('Modulus=')}
+
+
+def _hover_facets(fig):
+    """The 'Modulus=<value>' line of every trace's hover text."""
+    found = set()
+    for t in figure_json(fig)['data']:
+        m = re.search(r'Modulus=([^<]*)', t.get('hovertemplate') or '')
+        if m:
+            found.add('Modulus=' + m.group(1))
+    return found
 
 
 class TestUpdateLineChartFrequency(unittest.TestCase):
@@ -80,34 +122,103 @@ class TestUpdateLineChartFrequency(unittest.TestCase):
         self.assertIsInstance(coef_df, list)
         self.assertGreater(len(coef_df), 0)
         for row in coef_df:
-            self.assertLessEqual({'i', 'tau_i', 'E_i'}, set(row))
-            self.assertLessEqual(set(row) - {'i', 'tau_i', 'E_i'},
-                                 {'E_i_lower', 'E_i_upper'})
-            self.assertNotEqual(row['E_i'], 0.0)
+            self.assertLessEqual({'i', 'tau_i', 'g_i'}, set(row))
+            self.assertLessEqual(set(row) - {'i', 'tau_i', 'g_i'},
+                                 {'g_i_lower', 'g_i_upper'})
+            self.assertNotEqual(row['g_i'], 0.0)
         # 'i' values are the original DataFrame indices, all nonnegative
         self.assertTrue(all(row['i'] >= 0 for row in coef_df))
+
+    def test_coefficient_columns_read_i_tau_i_g_i_in_order(self):
+        """The table and its CSV take their headers from the record keys,
+        in order: i, tau_i, g_i, then the g_i bounds; the plateau row too."""
+        for row in self.result[6]:
+            self.assertEqual(
+                list(row), ['i', 'tau_i', 'g_i', 'g_i_lower', 'g_i_upper'])
+
+    def test_complex_panels_name_the_modulus_g(self):
+        """The storage and loss panels read G Storage and G Loss, in their
+        titles and in every trace's hover; the axis stays Modulus (Pa)."""
+        fig1, fig11 = self.result[0], self.result[1]
+        for fig, want in (
+                (fig1, {'Modulus=G Storage', 'Modulus=G Loss'}),
+                (fig11, {'Modulus=G Storage', 'Modulus=tan delta'})):
+            self.assertSetEqual(_facet_titles(fig), want)
+            self.assertSetEqual(_hover_facets(fig), want)
+            self.assertEqual(
+                figure_json(fig)['layout']['yaxis']['title']['text'],
+                'Modulus (Pa)')
+
+    def test_spectrum_axis_names_the_coefficients_g_i(self):
+        """The spectrum's y axis and its dots' hover read Prony Coefficient,
+        g_i (Pa); the relaxation axis keeps Relaxation Modulus (Pa)."""
+        fig3 = figure_json(self.result[3])
+        self.assertEqual(fig3['layout']['yaxis']['title']['text'],
+                         _SPECTRUM_LABEL)
+        dots = next(t for t in fig3['data']
+                    if 'Term Prony' in (t.get('name') or ''))
+        self.assertIn(_SPECTRUM_LABEL + '=%{y}', dots['hovertemplate'])
+        fig2 = figure_json(self.result[2])
+        self.assertEqual(fig2['layout']['yaxis']['title']['text'],
+                         'Relaxation Modulus (Pa)')
 
     def test_fig1_trace_names(self):
         fig1 = self.result[0]
         names = [t.name for t in fig1.data]
-        # Two facets (E Storage, E Loss) × two colors (Experiment + N-Term Prony)
+        # Two facets (G Storage, G Loss) × two colors (Experiment + N-Term Prony)
         self.assertEqual(names.count('Experiment'), 2)
         self.assertEqual(sum(1 for n in names if 'Term Prony' in n), 2)
 
-    def test_fig1_experiment_y_matches_input(self):
-        # px.line(facet_col='Modulus') splits by Modulus, so the two Experiment
-        # traces carry the E Storage and E Loss columns from the input.
-        fig1 = self.result[0]
-        experiment_y = sorted(
-            (tuple(t.y) for t in fig1.data if t.name == 'Experiment'),
-            key=lambda ys: ys[0],
-        )
-        expected = sorted(
-            (tuple(self.uploadData['E Loss']), tuple(self.uploadData['E Storage'])),
-            key=lambda ys: ys[0],
-        )
-        for got, want in zip(experiment_y, expected):
-            np.testing.assert_array_equal(got, want)
+    def test_complex_panels_draw_the_uploads_moduli_and_tan_delta(self):
+        """The Experiment traces are the upload's storage, its loss and
+        their ratio loss / storage, each on the panel titled for it."""
+        fig1, fig11 = (figure_json(f) for f in self.result[:2])
+        storage = self.uploadData['E Storage']
+        loss = self.uploadData['E Loss']
+        for fig, panel, want in ((fig1, 'G Storage', storage),
+                                 (fig1, 'G Loss', loss),
+                                 (fig11, 'G Storage', storage),
+                                 (fig11, 'tan delta', loss / storage)):
+            with self.subTest(panel=panel):
+                x, y = panel_values(fig, panel, 'Experiment')
+                np.testing.assert_array_equal(x, self.uploadData['Frequency'])
+                np.testing.assert_allclose(y, want, rtol=1e-12)
+
+    def test_prony_curves_are_the_coefficient_tables_series(self):
+        """The fitted curves are the storage, loss and loss / storage of the
+        series the coefficient table states."""
+        fig1, fig11 = (figure_json(f) for f in self.result[:2])
+        for fig, panel, value in (
+                (fig1, 'G Storage', lambda stor, loss: stor),
+                (fig1, 'G Loss', lambda stor, loss: loss),
+                (fig11, 'G Storage', lambda stor, loss: stor),
+                (fig11, 'tan delta', lambda stor, loss: loss / stor)):
+            with self.subTest(panel=panel):
+                x, y = panel_values(fig, panel, 'Term Prony')
+                want = value(*_series_moduli(self.result[6], x))
+                np.testing.assert_allclose(y, want, rtol=1e-9)
+
+    def test_frequency_axes_read_rad_per_second(self):
+        """Both panels of fig1 and fig11 label the axis Frequency (rad/s)."""
+        for fig in self.result[:2]:
+            layout = figure_json(fig)['layout']
+            self.assertEqual([layout[axis]['title']['text']
+                              for axis in ('xaxis', 'xaxis2')],
+                             ['Frequency (rad/s)'] * 2)
+
+    def test_term_dots_sit_at_the_tables_tau_i_and_g_i(self):
+        """The dots over the relaxation modulus and the spectrum's dots are
+        the coefficient table's (tau_i, g_i), term for term."""
+        terms = [r for r in self.result[6] if r['tau_i'] != 'inf']
+        self.assertEqual(len(terms), self.N)
+        for index, name in ((2, 'Term Basis'), (3, 'Term Prony')):
+            with self.subTest(figure=index):
+                (dots,) = [t for t in figure_json(self.result[index])['data']
+                           if name in (t.get('name') or '')]
+                np.testing.assert_allclose(
+                    trace_x(dots), [r['tau_i'] for r in terms], rtol=1e-12)
+                np.testing.assert_allclose(
+                    trace_y(dots), [r['g_i'] for r in terms], rtol=1e-12)
 
     def test_fig2_trace_counts_with_fit_settings_true(self):
         # fit_settings=True → fig2 is an overlay fig (line + basis scatter).
@@ -166,17 +277,42 @@ class TestUpdateLineChartFrequency(unittest.TestCase):
             self.assertEqual(len(fig.data), 0)
 
     def test_fig4_fig41_have_only_experiment_traces(self):
-        # In frequency domain, fig4/fig41 visualize the inverse-WLF temperature
-        # conversion of the input — no Prony fit is overlaid there.
+        # In frequency domain, fig4/fig41 visualize the shift table's
+        # temperature conversion of the input — no Prony fit is overlaid there.
         result = update_line_chart(
             self.uploadData, number_of_prony=self.N, smoothness=0.1,
             fit_settings=True, domain='frequency',
-            shift_model='WLF', Tg=20.0, C1=17.44, C2=51.6,
+            shift_model='manual', shiftData=_shift_table(),
         )
         fig4, fig41 = result[4], result[5]
         for fig in (fig4, fig41):
             names = {t.name for t in fig.data}
             self.assertEqual(names, {'Experiment'})
+
+    def test_temperature_view_draws_each_point_at_its_table_temperature(self):
+        """A point at frequency w is drawn where the table's log10 a_T,
+        6 - 0.12 (T + 20), is log10 (w / 6.2832), the default measurement
+        frequency: its storage under G', its loss under G'' and
+        loss / storage under tan delta."""
+        result = update_line_chart(
+            self.uploadData, number_of_prony=self.N, smoothness=0.1,
+            fit_settings=True, domain='frequency',
+            shift_model='manual', shiftData=_shift_table(),
+        )
+        log_w = np.log10(self.uploadData['Frequency'] / 6.2832)
+        inside = np.abs(log_w) <= 6.0
+        T = (6.0 - log_w[inside]) / 0.12 - 20.0
+        storage = self.uploadData['E Storage'][inside]
+        loss = self.uploadData['E Loss'][inside]
+        for index, panel, want in ((4, "G'", storage), (4, "G''", loss),
+                                   (5, "G'", storage),
+                                   (5, 'tan delta', loss / storage)):
+            with self.subTest(figure=index, panel=panel):
+                x, y = panel_values(figure_json(result[index]), panel,
+                                    'Experiment')
+                order = np.argsort(T)
+                np.testing.assert_allclose(x, T[order], rtol=0, atol=1e-9)
+                np.testing.assert_allclose(y, want[order], rtol=1e-12)
 
     def test_fit_settings_false_drops_fig2_basis_overlay_only(self):
         result = update_line_chart(
@@ -196,11 +332,11 @@ class TestUpdateLineChartFrequency(unittest.TestCase):
 
 class TestUpdateLineChartFrequencyShift(unittest.TestCase):
     """
-    Frequency-domain shift-model paths (manual / WLF / hybrid) that drive the
-    temperature-axis visualization (fig4/fig41). Unusable inputs RAISE out of
-    tts_frequency_to_temperature_V2 (no silent universal-WLF fallback), so a
-    requested-but-broken transform blocks the response like any other input
-    error; only an unrequested transform leaves the fit standing alone.
+    Frequency-domain shift-factor tables that drive the temperature-axis
+    visualization (fig4/fig41). Unusable inputs RAISE out of
+    tts_frequency_to_temperature_V2, so a requested-but-broken transform
+    blocks the response like any other input error; only an unrequested
+    transform leaves the fit standing alone.
     """
 
     @classmethod
@@ -228,32 +364,14 @@ class TestUpdateLineChartFrequencyShift(unittest.TestCase):
 
     def test_frequency_manual_uses_shiftData(self):
         manual = self._run(shift_model='manual', shiftData=self.shiftData)
-        wlf = self._run(shift_model='WLF', Tg=30.0, C1=17.44, C2=51.6)
+        hotter_table = {**self.shiftData,
+                        'Temperature': self.shiftData['Temperature'] + 10.0}
+        hotter = self._run(shift_model='manual', shiftData=hotter_table)
         self.assertEqual(len(manual), 11)
-        # The manual mapping reached fig4: its temperature axis differs from a
-        # WLF evaluation (a different shape alone already proves it, since
-        # np.interp clamps).
-        mt, dt = self._fig4_temps(manual), self._fig4_temps(wlf)
-        self.assertFalse(mt.shape == dt.shape and np.allclose(mt, dt))
-
-    def test_frequency_WLF_populates_temp_figs(self):
-        Tg, C1, C2 = 20.0, 17.44, 51.6
-        result = self._run(shift_model='WLF', Tg=Tg, C1=C1, C2=C2)
-        omega = self.uploadData['Frequency']
-        expected = np.unique(inverse_wlf_shift(omega / 1.0, Tg, C1, C2))
-        np.testing.assert_allclose(self._fig4_temps(result), expected, rtol=1e-6)
-
-    def test_frequency_hybrid_populates_temp_figs(self):
-        TC, C1, C2, Ea = 20.0, 17.44, 51.6, 200.0
-        result = self._run(shift_model='hybrid', TC=TC, C1=C1, C2=C2, Ea=Ea)
-        omega = self.uploadData['Frequency']
-        expected = np.unique(inverse_hybrid_shift(omega / 1.0, TC, C1, C2, Ea))
-        np.testing.assert_allclose(self._fig4_temps(result), expected, rtol=1e-6)
-
-    def test_frequency_hybrid_missing_Ea_raises(self):
-        with self.assertRaises(ValueError) as ctx:
-            self._run(shift_model='hybrid', TC=20.0, C1=17.44, C2=51.6)
-        self.assertIn('Ea', str(ctx.exception))
+        # The manual mapping reached fig4: moving the table's temperatures
+        # 10 C hotter moves the temperature axis with it.
+        np.testing.assert_allclose(self._fig4_temps(hotter),
+                                   self._fig4_temps(manual) + 10.0)
 
     def test_frequency_manual_without_shiftData_raises(self):
         # Same contract as the temperature branch's forward transform: manual
@@ -262,25 +380,15 @@ class TestUpdateLineChartFrequencyShift(unittest.TestCase):
             self._run(shift_model='manual', shiftData=None)
         self.assertIn('no shift-factor file', str(ctx.exception))
 
-    def test_frequency_WLF_missing_Tg_raises(self):
-        with self.assertRaises(ValueError) as ctx:
-            self._run(shift_model='WLF', C1=17.44, C2=51.6)
-        self.assertIn('Tg', str(ctx.exception))
-
     def test_frequency_temp_view_carries_provenance_caption(self):
         # The "labeled" half of the contract: the synthesized temperature axis
-        # names the inverse that produced it.
-        wlf = self._run(shift_model='WLF', Tg=30.0, C1=17.44, C2=51.6)
-        hybrid = self._run(shift_model='hybrid', TC=20.0, C1=17.44, C2=51.6,
-                           Ea=200.0)
+        # names the shift factors that produced it.
         manual = self._run(shift_model='manual', shiftData=self.shiftData)
-        for result, needle in ((wlf, 'inverse WLF at Tg = 30'),
-                               (hybrid, 'inverse hybrid at Tc = 20'),
-                               (manual, 'uploaded shift factors')):
-            for fig in (result[4], result[5]):
-                texts = [a.text for a in fig.layout.annotations if a.text]
-                self.assertTrue(any(needle in t for t in texts),
-                                f'missing "{needle}" in {texts}')
+        needle = 'uploaded shift factors'
+        for fig in (manual[4], manual[5]):
+            texts = [a.text for a in fig.layout.annotations if a.text]
+            self.assertTrue(any(needle in t for t in texts),
+                            f'missing "{needle}" in {texts}')
 
     def test_frequency_none_suppresses_temp_figs_but_not_the_fit(self):
         # 'none' means the caller did not ask for a transform, so the
@@ -308,28 +416,30 @@ class TestUpdateLineChartFrequencyShift(unittest.TestCase):
         self.assertGreater(len(result[5].data), 0)
 
     def test_prony_fit_unaffected_by_shift_params(self):
-        def exp_y(result):
-            fig1 = result[0]
-            return sorted(
-                (tuple(t.y) for t in fig1.data if t.name == 'Experiment'),
-                key=lambda ys: ys[0],
-            )
+        """A temperature view, here one that leaves points out, changes
+        nothing of the fit: same coefficients, rank limit, grid size, and
+        same curves and captions on the figures that show the fit."""
         with_shift = self._run(shift_model='manual', shiftData=self.shiftData)
         without = self._run()
-        for got, want in zip(exp_y(with_shift), exp_y(without)):
-            np.testing.assert_array_equal(got, want)
+        self.assertLess(len(with_shift[4].data[0].x),
+                        len(self.uploadData['Frequency']))
+        self.assertGreater(len(without[6]), 0)
+        self.assertEqual(with_shift[6], without[6])
+        self.assertEqual(with_shift[9], without[9])
+        self.assertEqual(with_shift.number_of_prony, without.number_of_prony)
+        for index in (0, 1, 2, 3):
+            with self.subTest(figure=index):
+                got, want = (figure_json(r[index])
+                             for r in (with_shift, without))
+                self.assertEqual(got['data'], want['data'])
+                self.assertEqual(notices(got), notices(want))
 
 
 class TestUpdateLineChartShiftFigure(unittest.TestCase):
     """
     The shift-factor figure and table (elements 7 and 8 of the return):
-    measured markers, model curve, pole masking, the chi2 stamp, and the
-    empty-figure conventions.
+    measured markers and the empty-figure conventions.
     """
-
-    T_REF = 25.0
-    C1 = 17.44
-    C2 = 51.6
 
     @classmethod
     def setUpClass(cls):
@@ -375,106 +485,36 @@ class TestUpdateLineChartShiftFigure(unittest.TestCase):
         self.assertEqual(shift_records, [])
 
     def test_manual_draws_markers_only(self):
-        # 'manual' has no model curve of its own — Experiment markers only.
+        # 'manual' draws the file's Experiment markers only.
         *_, shift_fig, shift_records, _, _ = self._run(
             shift_model='manual', shiftData=self.shiftData)
         self.assertEqual([t.name for t in shift_fig.data], ['Experiment'])
         self.assertEqual(self._trace(shift_fig, 'Experiment').mode, 'markers')
-        # Table rows carry the measured values; no model column values.
+        # Table rows are the uploaded table's two columns, nothing more, so
+        # a downloaded table reads back as a shift-factor file.
         self.assertEqual(len(shift_records), len(self.shiftData['a_T']))
-        self.assertTrue(all(r['a_T (model)'] is None for r in shift_records))
-        self.assertEqual(shift_records[0]['a_T (measured)'],
+        self.assertTrue(all(list(r) == ['Temperature', 'a_T']
+                            for r in shift_records), shift_records[:2])
+        self.assertEqual(shift_records[0]['a_T'],
                          float(self.shiftData['a_T'][0]))
 
-    def test_wlf_with_shift_file_draws_markers_and_dashed_curve(self):
-        *_, shift_fig, shift_records, _, _ = self._run(
-            shift_model='WLF', Tg=self.T_REF, C1=self.C1, C2=self.C2,
-            shiftData=self.shiftData)
-        self.assertEqual({t.name for t in shift_fig.data},
-                         {'Experiment', 'WLF fit'})
-        curve = self._trace(shift_fig, 'WLF fit')
-        self.assertEqual(curve.line.dash, 'dash')
-        self.assertEqual(self._trace(shift_fig, 'Experiment').mode, 'markers')
-        # Model column now populated at the measured temperatures, and it
-        # matches the WLF equation there — except where the model leaves the
-        # |log10 a_T| <= MAX_ABS_LOG10_SHIFT window (the coldest points here),
-        # which are masked to None exactly as the transform drops those rows.
-        expected = wlf_shift(np.asarray(self.shiftData['Temperature']),
-                             self.T_REF, self.C1, self.C2)
-        in_window = np.abs(np.log10(expected)) <= MAX_ABS_LOG10_SHIFT
-        self.assertTrue(in_window.any() and not in_window.all())
-        got = [r['a_T (model)'] for r in shift_records]
-        for g, e, ok in zip(got, expected, in_window):
-            if ok:
-                self.assertAlmostEqual(g / e, 1.0, places=6)
-            else:
-                self.assertIsNone(g)
-
-    def test_model_only_wlf_draws_curve_over_data_range(self):
-        *_, shift_fig, shift_records, _, _ = self._run(
-            shift_model='WLF', Tg=self.T_REF, C1=self.C1, C2=self.C2)
-        self.assertEqual([t.name for t in shift_fig.data], ['WLF fit'])
-        curve = self._trace(shift_fig, 'WLF fit')
-        # The grid spans the data's temperature range, minus the cold points
-        # the |log10 a_T| window masks off; the warm end is inside the window.
-        self.assertGreaterEqual(min(curve.x), 0.0)
-        self.assertLess(min(curve.x), 5.0)
-        self.assertAlmostEqual(max(curve.x), 80.0)
-        y = np.asarray(curve.y, dtype=float)
-        self.assertTrue(np.all(np.abs(np.log10(y)) <= MAX_ABS_LOG10_SHIFT))
-        # Model-only table is the thinned grid.
-        self.assertLessEqual(len(shift_records), 50)
-        self.assertTrue(all(set(r) == {'Temperature', 'a_T (model)'}
-                            for r in shift_records))
-
-    def test_wlf_curve_honors_a_T_ref_offset(self):
-        # The WLF curve carries the same co-fitted offset the hybrid one does;
-        # without it a fit against a table referenced away from Tg draws a
-        # curve parallel to — and decades off — its own Experiment markers.
-        kwargs = dict(shift_model='WLF', Tg=self.T_REF, C1=self.C1, C2=self.C2)
-        *_, fig_unit, _, _, _ = self._run(**kwargs)
-        *_, fig_shifted, _, _, _ = self._run(a_T_ref=100.0, **kwargs)
-        unit = self._trace(fig_unit, 'WLF fit')
-        shifted = self._trace(fig_shifted, 'WLF fit')
-        # Compare at shared temperatures, not by position: the offset moves
-        # which grid points clear the |log10 a_T| window, so the two traces
-        # are drawn over different (overlapping) spans of the same grid.
-        common, i_unit, i_shift = np.intersect1d(
-            np.array(unit.x), np.array(shifted.x), return_indices=True)
-        self.assertGreater(len(common), 0)
-        np.testing.assert_allclose(
-            np.array(shifted.y)[i_shift] / np.array(unit.y)[i_unit],
-            100.0, rtol=1e-9)
-
-    def test_hybrid_curve_honors_a_T_ref_offset(self):
-        kwargs = dict(shift_model='hybrid', TC=40.0, C1=self.C1, C2=self.C2,
-                      Ea=150.0)
-        *_, fig_unit, _, _, _ = self._run(**kwargs)
-        *_, fig_shifted, _, _, _ = self._run(a_T_ref=100.0, **kwargs)
-        y_unit = np.array(self._trace(fig_unit, 'hybrid fit').y)
-        y_shifted = np.array(self._trace(fig_shifted, 'hybrid fit').y)
-        # Same grid, curve multiplied by the offset (where both are drawn).
-        n = min(len(y_unit), len(y_shifted))
-        np.testing.assert_allclose(y_shifted[:n] / y_unit[:n], 100.0,
-                                   rtol=1e-9)
-
-    def test_shift_reference_draws_markers_without_driving_transform(self):
-        # A display-only reference file: Experiment markers appear alongside
-        # the model curve, but the transform must still come from the model —
-        # unlike shiftData, whose table would override it.
-        kwargs = dict(shift_model='WLF', Tg=self.T_REF, C1=self.C1, C2=self.C2)
-        with_ref = self._run(shift_reference=self.shiftData, **kwargs)
-        without = self._run(**kwargs)
-        fig_ref = with_ref[7]
-        self.assertEqual({t.name for t in fig_ref.data},
-                         {'Experiment', 'WLF fit'})
-        # Identical master curves prove the reference never reached the
-        # transform (the interpolated table would shift the frequencies).
-        def experiment_x(fig):
-            return next(t.x for t in fig.data
-                        if t.name == 'Experiment' and t.xaxis == 'x')
-        np.testing.assert_array_equal(
-            experiment_x(with_ref[0]), experiment_x(without[0]))
+    def test_table_driven_bt_and_none_draw_the_table_with_two_columns(self):
+        """With a table driving the transform, 'BT' and 'none' draw only
+        the table's markers and return its Temperature and a_T as records."""
+        for model in ('BT', 'none'):
+            with self.subTest(shift_model=model):
+                *_, shift_fig, shift_records, _, _ = self._run(
+                    shift_model=model, shiftData=self.shiftData)
+                self.assertEqual(len(shift_fig.data), 1,
+                                 [t.name for t in shift_fig.data])
+                np.testing.assert_allclose(
+                    np.sort(trace_x(figure_json(shift_fig)['data'][0])),
+                    self.shiftData['Temperature'])
+                self.assertEqual(
+                    [list(r) for r in shift_records],
+                    [['Temperature', 'a_T']] * len(self.shiftData['a_T']))
+                np.testing.assert_allclose(
+                    [r['a_T'] for r in shift_records], self.shiftData['a_T'])
 
     def test_shiftdata_wins_over_shift_reference_for_markers(self):
         # When both are present the applied table is the honest marker source.
@@ -485,50 +525,25 @@ class TestUpdateLineChartShiftFigure(unittest.TestCase):
             shift_reference=ref)
         self.assertEqual(len(shift_records), len(self.shiftData['a_T']))
 
-    def test_wlf_pole_in_range_is_masked_not_raised(self):
-        # Fixed C2 puts the pole at Tg - C2 = 15, inside the 0-80 data range.
-        # The transform itself would raise; the figure must instead draw the
-        # valid window and skip the rest — so use a shift file to carry the
-        # transform and hand the curve bad parameters.
-        *_, shift_fig, _, _, _ = self._run(
-            shift_model='WLF', Tg=self.T_REF, C1=self.C1, C2=10.0,
-            shiftData=self.shiftData)
-        curve = self._trace(shift_fig, 'WLF fit')
-        y = np.asarray(curve.y, dtype=float)
-        self.assertTrue(np.all(np.isfinite(y)))
-        self.assertTrue(np.all(np.abs(np.log10(y)) <= MAX_ABS_LOG10_SHIFT))
-
-    def test_chi2_stamp_present_iff_passed(self):
-        kwargs = dict(shift_model='WLF', Tg=self.T_REF, C1=self.C1,
-                      C2=self.C2, shiftData=self.shiftData)
-
-        def notices(fig):
-            return [a.text for a in (fig.layout.annotations or ())
-                    if getattr(a, 'name', '') == 'figure-notice']
-
-        *_, without, _, _, _ = self._run(**kwargs)
-        self.assertEqual(notices(without), [])
-        *_, with_stamp, _, _, _ = self._run(shift_chi2_reduced=0.123, **kwargs)
-        self.assertEqual(notices(with_stamp),
-                         ['misfit (χ²/ν) = 0.123 | lower is better'])
-
     def test_figure_and_table_survive_json_round_trip(self):
-        import json as _json
+        """Written with the standard json module and read back, the figure's
+        markers and the table's rows are the uploaded shift factors."""
         *_, shift_fig, shift_records, _, _ = self._run(
-            shift_model='WLF', Tg=self.T_REF, C1=self.C1, C2=self.C2,
-            shiftData=self.shiftData, shift_chi2_reduced=0.5)
-        blob = _json.dumps({'shift-chart': _json.loads(shift_fig.to_json()),
-                            'shift-table': shift_records})
-        self.assertIn('"shift-table"', blob)
+            shift_model='manual', shiftData=self.shiftData)
+        blob = json.dumps({'shift-chart': json.loads(shift_fig.to_json()),
+                           'shift-table': shift_records}, allow_nan=False)
+        received = json.loads(blob)
+        T, a_T = self.shiftData['Temperature'], self.shiftData['a_T']
+        self.assertEqual(received['shift-table'],
+                         [{'Temperature': t, 'a_T': a}
+                          for t, a in zip(T.tolist(), a_T.tolist())])
+        (markers,) = received['shift-chart']['data']
+        np.testing.assert_array_equal(trace_x(markers), T)
+        np.testing.assert_array_equal(trace_y(markers), a_T)
 
 
 class TestUpdateLineChartTemperature(unittest.TestCase):
     """Characterization tests for the temperature-domain branches."""
-
-    T_REF = 25.0
-    C1 = 17.44
-    C2 = 51.6
-    EA = 200.0
 
     @classmethod
     def setUpClass(cls):
@@ -537,9 +552,7 @@ class TestUpdateLineChartTemperature(unittest.TestCase):
         cls.real_temp_data = upload_init(
             'agilus30 (8) Temperature Ramp clean.txt', 'temperature',
         )
-        # Synthetic temperature ramp chosen so WLF and hybrid shifts both stay
-        # well-defined (T spans both sides of T_ref, well clear of the
-        # WLF C2 singularity at T_ref - C2).
+        # Synthetic temperature ramp for the shift-table path.
         T = np.linspace(0.0, 80.0, 30)
         cls.synthetic_temp_data = {
             'Temperature': T,
@@ -566,72 +579,63 @@ class TestUpdateLineChartTemperature(unittest.TestCase):
         self.assertFalse(fig4.layout.yaxis2.showticklabels)
         self.assertIsNone(fig4.layout.legend.x)
 
-    def test_WLF_shift_populates_all_figures(self):
+    def test_temperature_panels_name_the_modulus_g_prime(self):
+        """The sweep's panels read G' and G'', in their titles and in every
+        trace's hover; the axis stays Modulus (Pa)."""
         result = update_line_chart(
-            self.synthetic_temp_data, number_of_prony=8, smoothness=0.1,
+            self.real_temp_data, number_of_prony=10, smoothness=0.1,
             fit_settings=True, domain='temperature',
-            Tg=self.T_REF, C1=self.C1, C2=self.C2, shift_model='WLF',
         )
-        fig1, fig11, fig2, fig3, fig4, fig41, coef_df, _, _, _, _ = result
-        for fig in (fig1, fig11, fig2, fig3, fig4, fig41):
-            self.assertGreater(len(fig.data), 0)
-        self.assertIsInstance(coef_df, list)
-        self.assertGreater(len(coef_df), 0)
+        for fig, want in ((result[4], {"Modulus=G'", "Modulus=G''"}),
+                          (result[5], {"Modulus=G'", 'Modulus=tan delta'})):
+            self.assertSetEqual(_facet_titles(fig), want)
+            self.assertSetEqual(_hover_facets(fig), want)
+            self.assertEqual(
+                figure_json(fig)['layout']['yaxis']['title']['text'],
+                'Modulus (Pa)')
 
-    def test_hybrid_shift_populates_all_figures(self):
+    def test_temperature_panels_draw_the_sweeps_moduli_and_tan_delta(self):
+        """The sweep's storage is drawn under G', its loss under G'' and
+        loss / storage under tan delta, each at its own temperature. The
+        moduli are on log axes; tan delta is on a linear one of its own."""
         result = update_line_chart(
-            self.synthetic_temp_data, number_of_prony=8, smoothness=0.1,
+            self.real_temp_data, number_of_prony=10, smoothness=0.1,
             fit_settings=True, domain='temperature',
-            Tg=self.T_REF, TC=self.T_REF, C1=self.C1, C2=self.C2,
-            Ea=self.EA, shift_model='hybrid',
         )
-        fig1, fig11, fig2, fig3, fig4, fig41, coef_df, _, _, _, _ = result
-        for fig in (fig1, fig11, fig2, fig3, fig4, fig41):
-            self.assertGreater(len(fig.data), 0)
-        self.assertGreater(len(coef_df), 0)
+        fig4, fig41 = figure_json(result[4]), figure_json(result[5])
+        storage = self.real_temp_data['E Storage']
+        loss = self.real_temp_data['E Loss']
+        for fig, panel, want in ((fig4, "G'", storage), (fig4, "G''", loss),
+                                 (fig41, "G'", storage),
+                                 (fig41, 'tan delta', loss / storage)):
+            with self.subTest(panel=panel):
+                x, y = panel_values(fig, panel, 'Experiment')
+                np.testing.assert_array_equal(
+                    x, self.real_temp_data['Temperature'])
+                np.testing.assert_allclose(y, want, rtol=1e-12)
+        for layout, axis in ((fig4['layout'], 'yaxis'),
+                             (fig4['layout'], 'yaxis2'),
+                             (fig41['layout'], 'yaxis')):
+            self.assertEqual(layout[axis].get('type'), 'log', axis)
+        self.assertIn(fig41['layout']['yaxis2'].get('type'), (None, 'linear'))
+        for axis in ('yaxis', 'yaxis2'):
+            self.assertIsNone(fig41['layout'][axis].get('matches'), axis)
 
-    def test_hybrid_tolerates_duplicate_temperature_rows(self):
-        # upload_init keeps duplicate-temperature rows (the bundled VeroCyan
-        # ramp contains one), and hybrid_shift used to reject the tie with an
-        # AssertionError that escaped the route as a 500 instead of the usual
-        # 400-with-message.
-        data = {
-            k: np.append(np.asarray(v), np.asarray(v)[-1])
-            for k, v in self.synthetic_temp_data.items()
-        }
+    def test_Tg_zero_does_not_falsely_trigger_early_exit(self):
+        # Regression: a truthy check on Tg treated Tg = 0 °C as missing and
+        # dropped users into the empty-figures branch. A Booij–Thoone sweep
+        # with its tan delta peak at 0 °C, referred to Tg = 0.
+        T = np.arange(-50.0, 51.0, 2.0)
+        tan_delta = 0.2 + 0.5 * np.exp(-(T / 12.0) ** 2)
+        modulus = 10.0 ** (9.0 - 0.05 * T)
+        delta = np.arctan(tan_delta)
+        data = {'Temperature': T,
+                'E Storage': modulus * np.cos(delta),
+                'E Loss': modulus * np.sin(delta)}
         result = update_line_chart(
             data, number_of_prony=8, smoothness=0.1,
             fit_settings=True, domain='temperature',
-            TC=self.T_REF, C1=self.C1, C2=self.C2,
-            Ea=self.EA, shift_model='hybrid',
-        )
-        fig1, fig11, fig2, fig3, fig4, fig41, coef_df, _, _, _, _ = result
-        for fig in (fig1, fig11, fig2, fig3, fig4, fig41):
-            self.assertGreater(len(fig.data), 0)
-        self.assertGreater(len(coef_df), 0)
-
-    def test_hybrid_works_without_Tg(self):
-        # hybrid_shift uses TC (not Tg) as the WLF/Arrhenius crossover, so
-        # update_line_chart should drive the master-curve path even when Tg is
-        # not supplied.
-        result = update_line_chart(
-            self.synthetic_temp_data, number_of_prony=8, smoothness=0.1,
-            fit_settings=True, domain='temperature',
-            TC=self.T_REF, C1=self.C1, C2=self.C2, Ea=self.EA,
-            shift_model='hybrid',
-        )
-        fig1, fig11, fig2, fig3, fig4, fig41, coef_df, _, _, _, _ = result
-        for fig in (fig1, fig11, fig2, fig3, fig4, fig41):
-            self.assertGreater(len(fig.data), 0)
-        self.assertGreater(len(coef_df), 0)
-
-    def test_Tg_zero_does_not_falsely_trigger_early_exit(self):
-        # Regression: the old `Tg and C1 and C2` truthy check treated Tg = 0 °C
-        # as missing and dropped users into the empty-figures branch.
-        result = update_line_chart(
-            self.synthetic_temp_data, number_of_prony=8, smoothness=0.1,
-            fit_settings=True, domain='temperature',
-            Tg=0.0, C1=self.C1, C2=self.C2, shift_model='WLF',
+            Tg=0.0, shift_model='BT',
         )
         fig1, fig11, fig2, fig3, fig4, fig41, coef_df, _, _, _, _ = result
         for fig in (fig1, fig11, fig2, fig3, fig4, fig41):
@@ -639,11 +643,11 @@ class TestUpdateLineChartTemperature(unittest.TestCase):
         self.assertGreater(len(coef_df), 0)
 
     def test_shiftData_override_triggers_shift_path(self):
-        # Even without Tg/C1/C2/shift_model, supplying shiftData should drive
-        # the shift branch (b is true via the shiftData term).
-        n = len(self.synthetic_temp_data['Temperature'])
+        # Even without Tg or shift_model, supplying shiftData should drive
+        # the shift branch (b is true via the shiftData term). The table is
+        # log10 a_T = -17.44 (T - 25) / (51.6 + T - 25).
         T = self.synthetic_temp_data['Temperature']
-        a_T = wlf_shift(T, self.T_REF, self.C1, self.C2)
+        a_T = 10.0 ** (-17.44 * (T - 25.0) / (51.6 + T - 25.0))
         shiftData = {'Temperature': T, 'a_T': a_T}
         result = update_line_chart(
             self.synthetic_temp_data, number_of_prony=8, smoothness=0.1,
@@ -656,69 +660,113 @@ class TestUpdateLineChartTemperature(unittest.TestCase):
         self.assertGreater(len(coef_df), 0)
 
 
-class TestUpdateLineChartWlfPoleDrop(unittest.TestCase):
+class TestUpdateLineChartBooijThoone(unittest.TestCase):
     """
-    A temperature-domain WLF transform drops every row at or below the pole
-    T = Tg - C2 and every row past |log10 a_T| = 15, fits the rest, returns a
-    warning as the 11th element, and marks each cutoff on the figures.
+    A temperature-domain 'BT' transform shifts the sweep by its own
+    Booij-Thoone a_T, referred to Tg, fits the rows booij_thoone_window
+    keeps, reports any rows it drops, and draws a_T as markers at the
+    sweep's kept temperatures. The sweep is measured at 1 rad/s unless a
+    test says otherwise.
     """
 
-    TG = 60.0
-    C1 = 17.44
-    C2 = 51.6
-    POLE = TG - C2
-    # Where log10 a_T reaches +15; no hot edge is crossed below Tg + 317.
-    COLD_EDGE = TG - 15.0 * C2 / (C1 + 15.0)
-    # 0..80 in 2-degree steps, plus a row on the pole and one 1e-3 above
-    # it. Rows 0..36 and the two extra rows drop; 38..80 are kept.
-    ROWS = np.append(np.arange(0.0, 81.0, 2.0), [POLE, POLE + 1e-3])
-    N_KEPT = 22
-    N_DROPPED = 21
+    DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
+    VEROCYAN = 'VeroCyan-1Hz_temp.tsv'
+    TABLE = 'dgeba-ipda-wide-bar-170C_shiftfactors.tsv'
+    # DGEBA-IPDA at its tan delta peak keeps rows 0-90 of 95; the hottest
+    # kept row sits at 195.98 C.
+    N_ROWS = 95
+    N_KEPT = 91
+    HOT_EDGE = 195.98
+    # A typed reference between the table's 155 and 160 C rows, where its
+    # a_T is about 10**4.1.
+    TG_TYPED = 155.74
     # fig1, fig11, fig2, fig3, fig4, fig41 and the shift figure.
     LINED = (0, 1, 2, 3, 4, 5, 7)
     _cache = {}
 
     @classmethod
     def setUpClass(cls):
-        Config.FILES_DIRECTORY = TRIVE_FILES_DIR
+        with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+            cls.dgeba = upload_init(cls.DGEBA, 'temperature')
+            cls.verocyan = upload_init(cls.VEROCYAN, 'temperature')
+            cls.table = upload_init(cls.TABLE, 'shift')
+        cls.tg_peak = cls._peak(cls.dgeba)
 
     @staticmethod
-    def _ramp(T, **extra):
-        T = np.sort(np.asarray(T, dtype=float))
-        return {'Temperature': T,
-                'E Storage': 10.0 ** (3.0 - T / 40.0),
-                'E Loss': np.full(len(T), 50.0), **extra}
+    def _peak(data):
+        return estimate_tg(data['Temperature'], data['E Storage'],
+                           data['E Loss'])[0]
 
     @staticmethod
-    def _run(data, **kw):
+    def _bt(data, Tg, sweep_frequency=1.0, **kw):
         return update_line_chart(
             data, number_of_prony=8, smoothness=0.1, fit_settings=True,
-            domain='temperature', **kw)
-
-    @classmethod
-    def _wlf(cls, data, Tg=None, C1=None, C2=None):
-        return cls._run(
-            data, shift_model='WLF', Tg=cls.TG if Tg is None else Tg,
-            C1=cls.C1 if C1 is None else C1,
-            C2=cls.C2 if C2 is None else C2)
+            domain='temperature', shift_model='BT', Tg=Tg,
+            sweep_frequency=sweep_frequency, **kw)
 
     @classmethod
     def _main(cls):
         if 'main' not in cls._cache:
-            cls._cache['main'] = cls._wlf(cls._ramp(cls.ROWS))
+            cls._cache['main'] = cls._bt(cls.dgeba, cls.tg_peak)
         return cls._cache['main']
 
+    @classmethod
+    def _verocyan(cls):
+        if 'verocyan' not in cls._cache:
+            cls._cache['verocyan'] = cls._bt(cls.verocyan,
+                                             cls._peak(cls.verocyan))
+        return cls._cache['verocyan']
+
+    @classmethod
+    def _typed(cls):
+        if 'typed' not in cls._cache:
+            cls._cache['typed'] = cls._bt(cls.dgeba, cls.TG_TYPED)
+        return cls._cache['typed']
+
+    def test_shifted_sweep_panels_name_the_modulus_g(self):
+        """A shifted sweep's master-curve panels read G Storage and G Loss,
+        its temperature panels G' and G'', in titles and hovers alike."""
+        result = self._main()
+        for k, want in (
+                (0, {'Modulus=G Storage', 'Modulus=G Loss'}),
+                (1, {'Modulus=G Storage', 'Modulus=tan delta'}),
+                (4, {"Modulus=G'", "Modulus=G''"}),
+                (5, {"Modulus=G'", 'Modulus=tan delta'})):
+            with self.subTest(figure=k):
+                self.assertSetEqual(_facet_titles(result[k]), want)
+                self.assertSetEqual(_hover_facets(result[k]), want)
+
     @staticmethod
-    def _experiment_count(fig):
+    def _expected(data, Tg):
+        """The distinct temperatures booij_thoone_window keeps, ascending,
+        and booij_thoone_log10_shift's a_T at each."""
+        T = np.asarray(data['Temperature'], dtype=float)
+        keep = booij_thoone_window(T, data['E Storage'], data['E Loss'], Tg)
+        log_a_T = booij_thoone_log10_shift(T, data['E Storage'],
+                                           data['E Loss'], Tg)
+        T_kept, first = np.unique(T[keep], return_index=True)
+        return T_kept, 10.0 ** log_a_T[keep][first]
+
+    def _experiment_count(self, fig):
         """Points on the first facet's Experiment trace."""
         j = figure_json(fig)
-        (trace,) = [t for t in j['data'] if t.get('name') == 'Experiment'
-                    and (t.get('xaxis') or 'x') == 'x']
-        return len(trace_x(trace))
+        traces = [t for t in j['data'] if t.get('name') == 'Experiment'
+                  and (t.get('xaxis') or 'x') == 'x']
+        self.assertEqual(len(traces), 1, [t.get('name') for t in j['data']])
+        return len(trace_x(traces[0]))
+
+    def _bt_trace(self, fig):
+        """The shift figure's one Booij-Thoone trace."""
+        j = figure_json(fig)
+        traces = [t for t in j['data'] if 'Thoone' in (t.get('name') or '')]
+        self.assertEqual(len(traces), 1,
+                         [t.get('name') for t in j['data']])
+        return traces[0]
 
     def _assert_lines(self, fig, expected, **tol):
         """One line per expected position on every facet, and no other."""
         j = figure_json(fig)
+        self.assertGreater(len(j['data']), 0)
         lines = vertical_lines(j)
         for axis in sorted(facet_axes(j)):
             with self.subTest(axis=axis):
@@ -726,169 +774,637 @@ class TestUpdateLineChartWlfPoleDrop(unittest.TestCase):
                 self.assertEqual(len(got), len(expected), lines)
                 np.testing.assert_allclose(got, sorted(expected), **tol)
 
-    def test_rows_at_or_below_the_pole_drop_and_the_rest_fit(self):
-        """The upload fits on the rows inside the window instead of raising;
-        the master curve holds only those rows."""
+    def _edge_a_T(self):
+        T_kept, a_T = self._expected(self.dgeba, self.tg_peak)
+        self.assertAlmostEqual(T_kept[-1], self.HOT_EDGE, places=6)
+        return a_T[-1]
+
+    def test_bt_fits_the_rows_its_window_keeps(self):
+        """The master curve holds the 91 kept rows and the fit runs."""
         result = self._main()
         self.assertEqual(len(result), 11)
         self.assertEqual(self._experiment_count(result[0]), self.N_KEPT)
         self.assertGreater(len(result[6]), 0)
 
-    def test_drop_warning_names_counts_cutoff_and_pole(self):
-        """One warning names the rows dropped of the total, the cutoff
-        temperature and the pole."""
+    def test_bt_without_a_reference_raises(self):
+        """'BT' with Tg None is a ValueError, not the no-fit preview."""
+        with self.assertRaises(ValueError):
+            self._bt(self.dgeba, None)
+
+    def test_drop_warning_names_rows_side_and_floor(self):
+        """One warning names 4 of 95 rows, above 195.98 C, and the 0.005
+        tan delta floor, with no WLF wording."""
         warnings = self._main()[10]
-        self.assertIsInstance(warnings, list)
         self.assertEqual(len(warnings), 1, warnings)
         text = warnings[0]
-        for value in (self.N_DROPPED, len(self.ROWS), self.COLD_EDGE,
-                      self.POLE):
-            self.assertTrue(names_number(text, value), (value, text))
+        self.assertTrue(states_count(text, 4, 95), text)
+        self.assertIn('above 195.98 °C', text)
+        self.assertNotIn('below 195.98', text)
+        self.assertIn('0.005', text)
+        self.assertIn('tan', text)
+        self.assertNotIn('WLF', text)
+        self.assertNotIn('pole', text)
 
-    def test_temperature_and_shift_figures_mark_the_cutoff_temperature(self):
-        """fig4, fig41 and the shift figure carry a line at the cold edge
-        on every facet."""
+    def test_temperature_and_shift_figures_mark_the_last_kept_temperature(
+            self):
+        """fig4, fig41 and the shift figure carry one line at 195.98 C on
+        every facet."""
         result = self._main()
         for index in (4, 5, 7):
             with self.subTest(figure=index):
-                self._assert_lines(result[index], [self.COLD_EDGE],
+                self._assert_lines(result[index], [self.HOT_EDGE],
                                    rtol=0, atol=1e-6)
 
-    def test_frequency_figures_mark_the_cutoff_frequency(self):
-        """With no Frequency column the cold edge maps to 1e15 rad/s, drawn
-        on every facet of fig1 and fig11."""
+    def test_frequency_figures_mark_the_kept_rows_master_frequency(self):
+        """fig1/fig11 carry the line at the last kept row's a_T (source
+        omega 1 with no Frequency column); fig2/fig3 at its reciprocal."""
         result = self._main()
+        omega = self._edge_a_T()
         for index in (0, 1):
             with self.subTest(figure=index):
-                self._assert_lines(result[index], [1e15], rtol=1e-6)
-
-    def test_relaxation_figures_mark_the_inverse_cutoff_frequency(self):
-        """E(t) and the spectrum carry the line at 1/omega = 1e-15 s."""
-        result = self._main()
+                self._assert_lines(result[index], [omega], rtol=1e-6)
         for index in (2, 3):
             with self.subTest(figure=index):
-                self._assert_lines(result[index], [1e-15], rtol=1e-6)
+                self._assert_lines(result[index], [1.0 / omega], rtol=1e-6)
+
+    def test_line_frequency_scales_with_a_constant_source_frequency(self):
+        """With a constant Frequency column the line sits at that frequency
+        times the kept row's a_T."""
+        source = 2.0 * np.pi
+        data = {**self.dgeba,
+                'Frequency': np.full(len(self.dgeba['Temperature']), source)}
+        result = self._bt(data, self.tg_peak)
+        omega = source * self._edge_a_T()
+        self._assert_lines(result[0], [omega], rtol=1e-6)
+        self._assert_lines(result[2], [1.0 / omega], rtol=1e-6)
+
+    def test_sweep_frequency_scales_the_master_curve_and_not_a_T(self):
+        """Measured at 20 rad/s, each kept row and the cutoff line sit at
+        20 a_T and every tau_i is a twentieth of its value at 1 rad/s; a_T,
+        the g_i and the rows dropped do not change."""
+        at_1 = self._main()
+        at_20 = self._bt(self.dgeba, self.tg_peak, sweep_frequency=20.0)
+        _, a_T = self._expected(self.dgeba, self.tg_peak)
+        x, _ = panel_values(figure_json(at_20[0]), 'G Storage', 'Experiment')
+        np.testing.assert_allclose(np.sort(x), 20.0 * np.sort(a_T),
+                                   rtol=1e-9)
+        omega = 20.0 * self._edge_a_T()
+        self._assert_lines(at_20[0], [omega], rtol=1e-6)
+        self._assert_lines(at_20[2], [1.0 / omega], rtol=1e-6)
+        self.assertEqual(at_20[6][-1]['tau_i'], 'inf')
+        np.testing.assert_allclose(
+            [20.0 * r['tau_i'] for r in at_20[6][:-1]],
+            [r['tau_i'] for r in at_1[6][:-1]], rtol=1e-9)
+        np.testing.assert_allclose([r['g_i'] for r in at_20[6]],
+                                   [r['g_i'] for r in at_1[6]], rtol=1e-4)
+        self.assertEqual(at_20[8], at_1[8])
+        self.assertEqual(figure_json(at_20[7])['data'],
+                         figure_json(at_1[7])['data'])
+        self.assertEqual(at_20[10], at_1[10])
 
     def test_every_lined_figure_is_stamped_with_the_drop(self):
-        """Each figure with a line carries a caption naming the rows dropped
-        and the cutoff temperature."""
+        """Each lined figure carries a caption naming the 4 rows dropped and
+        the 195.98 C edge."""
         result = self._main()
         for index in self.LINED:
             with self.subTest(figure=index):
                 texts = notices(figure_json(result[index]))
                 self.assertTrue(any(
-                    names_number(t, self.N_DROPPED)
-                    and names_number(t, self.COLD_EDGE) for t in texts),
+                    states_count(t, 4, 95)
+                    and names_number(t, self.HOT_EDGE) for t in texts),
                     texts)
 
-    def test_temperature_figures_keep_every_measured_row(self):
-        """The temperature plots still draw the dropped rows."""
-        result = self._main()
-        for index in (4, 5):
-            with self.subTest(figure=index):
-                self.assertEqual(self._experiment_count(result[index]),
-                                 len(self.ROWS))
-
-    def test_line_frequency_follows_the_nearest_kept_rows_source(self):
-        """With a Frequency column the edge frequency is 1e15 times the
-        source frequency of the kept row nearest the edge (T = 38 here)."""
-        T = np.sort(self.ROWS)
-        result = self._wlf(self._ramp(T, Frequency=10.0 ** (T / 40.0)))
-        omega = 1e15 * 10.0 ** (38.0 / 40.0)
-        self._assert_lines(result[0], [omega], rtol=1e-6)
-        self._assert_lines(result[2], [1.0 / omega], rtol=1e-6)
-
-    def test_both_window_edges_are_marked_when_rows_drop_past_each(self):
-        """With C1 > 15 rows past log10 a_T = -15 also drop, and each edge
-        gets its own line and its own cutoff in the warning."""
-        Tg, C1, C2 = 20.0, 30.0, 50.0
-        cold = Tg - 15.0 * C2 / (C1 + 15.0)    # 3.33
-        hot = Tg + 15.0 * C2 / (C1 - 15.0)     # 70
-        # Odd temperatures 1..99: 1 and 3 drop cold, 71..99 drop hot.
-        T = np.arange(1.0, 100.0, 2.0)
-        result = self._wlf(self._ramp(T), Tg=Tg, C1=C1, C2=C2)
-        self.assertEqual(self._experiment_count(result[0]), 33)
+    def test_rows_dropped_on_both_sides_mark_each_kept_edge(self):
+        """A sweep whose loss falls below the floor at both ends drops 12 of
+        51 rows; the warning and lines name the kept edges, 8 and 84 C."""
+        T = np.arange(0.0, 101.0, 2.0)
+        tan_delta = 0.2 + 0.3 * np.exp(-((T - 50.0) / 12.0) ** 2)
+        tan_delta = np.where((T <= 6.0) | (T >= 86.0), 0.002, tan_delta)
+        delta = np.arctan(tan_delta)
+        modulus = 10.0 ** (9.0 - 0.01 * T)
+        data = {'Temperature': T,
+                'E Storage': modulus * np.cos(delta),
+                'E Loss': modulus * np.sin(delta)}
+        Tg = self._peak(data)
+        T_kept, a_T = self._expected(data, Tg)
+        self.assertEqual((T_kept[0], T_kept[-1], len(T_kept)), (8.0, 84.0, 39))
+        result = self._bt(data, Tg)
+        self.assertEqual(self._experiment_count(result[0]), 39)
+        self.assertEqual(len(result[10]), 1, result[10])
         (text,) = result[10]
-        for value in (17, len(T), cold, hot, Tg - C2):
-            self.assertTrue(names_number(text, value), (value, text))
+        self.assertTrue(states_count(text, 12, 51), text)
+        self.assertIn('below 8 °C and above 84 °C', text)
         for index in (4, 5, 7):
             with self.subTest(figure=index):
-                self._assert_lines(result[index], [cold, hot],
+                self._assert_lines(result[index], [8.0, 84.0],
                                    rtol=0, atol=1e-6)
-        for index in (0, 1, 2, 3):
+        omegas = [a_T[0], a_T[-1]]
+        for index in (0, 1):
             with self.subTest(figure=index):
-                self._assert_lines(result[index], [1e-15, 1e15], rtol=1e-6)
+                self._assert_lines(result[index], omegas, rtol=1e-6)
+        for index in (2, 3):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index],
+                                   [1.0 / w for w in omegas], rtol=1e-6)
 
-    def test_rows_below_the_pole_drop_even_inside_the_window(self):
-        """With C1 < 15 a row below the pole can shift by under 15 decades;
-        it is dropped all the same, under the cold-edge line."""
-        Tg, C1, C2 = 20.0, 10.0, 51.6
-        cold = Tg - 15.0 * C2 / (C1 + 15.0)    # -10.96
-        # -200 and -180 sit below the pole at -31.6 with |log10 a_T| < 14.
-        T = np.append([-200.0, -180.0], np.arange(-8.0, 81.0, 2.0))
-        result = self._wlf(self._ramp(T), Tg=Tg, C1=C1, C2=C2)
-        self.assertEqual(self._experiment_count(result[0]), len(T) - 2)
-        (text,) = result[10]
-        self.assertTrue(names_number(text, 2), text)
-        self.assertTrue(names_number(text, len(T)), text)
-        self._assert_lines(result[4], [cold], rtol=0, atol=1e-6)
-        self._assert_lines(result[0], [1e15], rtol=1e-6)
-
-    def test_no_surviving_row_keeps_the_window_error(self):
-        """When every row is at, below or just above the pole the request
-        still fails, with the shift-window message."""
-        T = [0.0, 4.0, 8.0, self.POLE, self.POLE + 1e-3]
-        with self.assertRaisesRegex(ValueError, 'valid shift-factor window'):
-            self._wlf(self._ramp(T))
-
-    def _assert_unmarked(self, result):
+    def test_sweep_inside_the_window_is_unmarked(self):
+        """VeroCyan keeps all 122 rows: no warning, line or drop caption."""
+        result = self._verocyan()
+        self.assertEqual(self._experiment_count(result[0]), 122)
         self.assertEqual(result[10], [])
         for index in self.LINED:
             with self.subTest(figure=index):
                 self.assertEqual(
                     vertical_lines(figure_json(result[index])), [])
-        # The frequency domain's provenance caption is the one stamp allowed.
         for index in (2, 3, 4, 5, 7):
             with self.subTest(figure=index):
+                self.assertEqual(notices(figure_json(result[index])), [])
+
+    def test_shift_figure_draws_bt_markers_at_the_kept_temperatures(self):
+        """One log-y marker trace named for Booij-Thoone, at the 91 kept
+        temperatures with booij_thoone_log10_shift's a_T; nothing at the
+        dropped rows."""
+        shift_fig = self._main()[7]
+        T_kept, a_T = self._expected(self.dgeba, self.tg_peak)
+        trace = self._bt_trace(shift_fig)
+        self.assertEqual(trace.get('mode'), 'markers')
+        x, y = trace_x(trace), trace_y(trace)
+        order = np.argsort(x)
+        np.testing.assert_allclose(x[order], T_kept, rtol=0, atol=1e-9)
+        np.testing.assert_allclose(y[order], a_T, rtol=1e-6)
+        j = figure_json(shift_fig)
+        self.assertEqual(j['layout']['yaxis'].get('type'), 'log')
+        for t in j['data']:
+            self.assertTrue(np.all(trace_x(t) <= self.HOT_EDGE + 1e-6),
+                            t.get('name'))
+
+    def test_shift_table_has_temperature_and_a_T_per_kept_temperature(self):
+        """91 records, keys exactly Temperature then a_T, ascending, not
+        thinned, holding the markers' values."""
+        records = self._main()[8]
+        T_kept, a_T = self._expected(self.dgeba, self.tg_peak)
+        self.assertEqual(len(records), self.N_KEPT)
+        self.assertTrue(all(list(r) == ['Temperature', 'a_T']
+                            for r in records), records[:2])
+        np.testing.assert_allclose([r['Temperature'] for r in records],
+                                   T_kept, rtol=0, atol=1e-9)
+        np.testing.assert_allclose([r['a_T'] for r in records], a_T,
+                                   rtol=1e-6)
+        json.dumps(records)
+
+    def test_shift_table_has_one_row_per_distinct_temperature(self):
+        """VeroCyan repeats one of its 122 temperatures: 121 records,
+        strictly ascending."""
+        result = self._verocyan()
+        records = result[8]
+        T_unique = np.unique(self.verocyan['Temperature'])
+        self.assertEqual(len(T_unique), 121)
+        self.assertEqual(len(records), len(T_unique))
+        np.testing.assert_allclose([r['Temperature'] for r in records],
+                                   T_unique, rtol=0, atol=1e-9)
+
+    def test_shift_table_reapplied_as_a_shift_file_reproduces_the_master_curve(
+            self):
+        """The table applied to the kept rows as a shift file gives the
+        frequencies BT's own transform gives them."""
+        records = self._main()[8]
+        self.assertEqual(len(records), self.N_KEPT)
+        table = {'Temperature': [r['Temperature'] for r in records],
+                 'a_T': [r['a_T'] for r in records]}
+        df = pd.DataFrame({'Temperature': self.dgeba['Temperature'],
+                           "E'": self.dgeba['E Storage'],
+                           "E''": self.dgeba['E Loss']})
+        bt = tts_temperature_to_frequency_V2(df, 'BT', Tg=self.tg_peak)
+        kept = df[df['Temperature'] <= self.HOT_EDGE + 1e-6]
+        manual = tts_temperature_to_frequency_V2(kept, 'manual',
+                                                 shiftData=table)
+        np.testing.assert_allclose(np.sort(manual['Frequency'].to_numpy()),
+                                   np.sort(bt['Frequency'].to_numpy()),
+                                   rtol=1e-6)
+
+    def test_reference_table_rescales_bt_to_the_tables_reference(self):
+        """With a measured table for comparison, BT's markers are multiplied
+        by the table's a_T at Tg, interpolated in log10 a_T, and the table
+        is drawn too; transform, records and captions are unchanged."""
+        bare = self._typed()
+        with_ref = self._bt(self.dgeba, self.TG_TYPED,
+                            shift_reference=self.table)
+        T_tab = np.asarray(self.table['Temperature'], dtype=float)
+        a_tab = np.asarray(self.table['a_T'], dtype=float)
+        factor = 10.0 ** np.interp(self.TG_TYPED, T_tab, np.log10(a_tab))
+        y_bare = trace_y(self._bt_trace(bare[7]))
+        y_ref = trace_y(self._bt_trace(with_ref[7]))
+        np.testing.assert_allclose(y_ref, factor * y_bare, rtol=1e-9)
+        j = figure_json(with_ref[7])
+        self.assertTrue(any(
+            len(trace_x(t)) == len(T_tab)
+            and np.allclose(np.sort(trace_x(t)), T_tab)
+            for t in j['data'] if 'Thoone' not in (t.get('name') or '')),
+            [t.get('name') for t in j['data']])
+        self.assertEqual(with_ref[8], bare[8])
+        self.assertEqual(figure_json(with_ref[0])['data'],
+                         figure_json(bare[0])['data'])
+        self.assertEqual(notices(j), notices(figure_json(bare[7])))
+
+    def test_reference_table_short_of_tg_draws_bt_unscaled_with_a_notice(
+            self):
+        """A table that stops below Tg, or starts above it, cannot align the
+        two: BT is drawn unscaled and the shift figure gains one caption
+        naming the reference temperature the table does not reach."""
+        bare = self._typed()
+        T_tab = np.asarray(self.table['Temperature'])
+        for side, rows in (('stops below', T_tab < 150.0),
+                           ('starts above', T_tab > 158.0)):
+            with self.subTest(table=side):
+                part = {k: np.asarray(v)[rows] for k, v in self.table.items()}
+                self.assertGreater(len(part['a_T']), 2)
+                result = self._bt(self.dgeba, self.TG_TYPED,
+                                  shift_reference=part)
+                np.testing.assert_allclose(
+                    trace_y(self._bt_trace(result[7])),
+                    trace_y(self._bt_trace(bare[7])), rtol=1e-12)
+                before = notices(figure_json(bare[7]))
+                after = notices(figure_json(result[7]))
+                self.assertEqual(len(after), len(before) + 1, after)
+                extra = [t for t in after if t not in before]
+                self.assertEqual(len(extra), 1, after)
+                self.assertIn('does not reach the reference temperature '
+                              '155.74 °C', extra[0])
+
+
+class TestUpdateLineChartShiftTableEdges(unittest.TestCase):
+    """
+    A shift-factor table driving the transform. In the temperature domain,
+    sweep rows more than 1 C past the table's temperature range are
+    dropped, reported and marked at the last kept row on each side; in the
+    frequency domain, master-curve points beyond its a_T range leave the
+    temperature view and are reported there. The measurement frequency is
+    1 rad/s unless a test says otherwise.
+    """
+
+    PMMA_SWEEP = 'PMMA-R09-1Hz_temp-sweep-clean.csv'
+    PMMA_TABLE = 'PMMA-R09-shift-factors-148C.csv'
+    PMMA_MASTER = 'PMMA-R09-master-clean-148C.csv'
+    DGEBA_SWEEP = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
+    DGEBA_TABLE = 'dgeba-ipda-wide-bar-170C_shiftfactors.tsv'
+    VEROCYAN_MASTER = 'VeroCyan-80C_mastercurve.tsv'
+    VEROCYAN_TABLE = 'VeroCyan-80C_shiftfactors.tsv'
+    # PMMA's table spans 97.53-169.35 C: 16 of its 75 sweep rows lie more
+    # than 1 C past it, and the last kept rows sit at 97.19 and 170.15 C.
+    N_ROWS, N_DROPPED = 75, 16
+    COLD_KEPT, HOT_KEPT = 97.19, 170.15
+    # PMMA's 45-point master curve keeps 40 points, 122.8 to 167.7 C.
+    N_POINTS, N_LOW = 45, 5
+    # fig1, fig11, fig2, fig3, fig4, fig41 and the shift figure.
+    LINED = (0, 1, 2, 3, 4, 5, 7)
+    _cache = {}
+
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+            cls.pmma = upload_init(cls.PMMA_SWEEP, 'temperature')
+            cls.pmma_table = upload_init(cls.PMMA_TABLE, 'shift')
+            cls.pmma_master = upload_init(cls.PMMA_MASTER, 'frequency')
+            cls.dgeba = upload_init(cls.DGEBA_SWEEP, 'temperature')
+            cls.dgeba_table = upload_init(cls.DGEBA_TABLE, 'shift')
+            cls.verocyan_master = upload_init(cls.VEROCYAN_MASTER,
+                                              'frequency')
+            cls.verocyan_table = upload_init(cls.VEROCYAN_TABLE, 'shift')
+
+    @staticmethod
+    def _run(data, domain, sweep_frequency=1.0, **kw):
+        return update_line_chart(
+            data, number_of_prony=8, smoothness=0.1, fit_settings=True,
+            domain=domain, sweep_frequency=sweep_frequency, **kw)
+
+    @classmethod
+    def _cached(cls, key, data, domain, **kw):
+        if key not in cls._cache:
+            cls._cache[key] = cls._run(data, domain, **kw)
+        return cls._cache[key]
+
+    @classmethod
+    def _pmma(cls):
+        return cls._cached('pmma', cls.pmma, 'temperature',
+                           shift_model='manual', shiftData=cls.pmma_table)
+
+    @classmethod
+    def _pmma_view(cls):
+        return cls._cached('pmma view', cls.pmma_master, 'frequency',
+                           shift_model='manual', shiftData=cls.pmma_table)
+
+    def _sweep_row(self, data, value):
+        """The sweep's temperature nearest value, which it rounds to."""
+        T = np.asarray(data['Temperature'], dtype=float)
+        nearest = float(T[np.argmin(np.abs(T - value))])
+        self.assertAlmostEqual(nearest, value, delta=0.01)
+        return nearest
+
+    @staticmethod
+    def _end_segment_a_T(table, T):
+        """a_T at T past an end of the table, along that end's segment in
+        log10 a_T."""
+        T_tab = np.asarray(table['Temperature'], dtype=float)
+        order = np.argsort(T_tab)
+        T_tab = T_tab[order]
+        log_a = np.log10(np.asarray(table['a_T'], dtype=float)[order])
+        i, j = (0, 1) if T < T_tab[0] else (-2, -1)
+        slope = (log_a[j] - log_a[i]) / (T_tab[j] - T_tab[i])
+        return 10.0 ** (log_a[i] + slope * (T - T_tab[i]))
+
+    @staticmethod
+    def _experiment_x(fig):
+        """x of the first facet's Experiment trace."""
+        j = figure_json(fig)
+        (trace,) = [t for t in j['data'] if t.get('name') == 'Experiment'
+                    and (t.get('xaxis') or 'x') == 'x']
+        return trace_x(trace)
+
+    def _assert_lines(self, fig, expected, **tol):
+        """One line per expected position on every facet, and no other."""
+        j = figure_json(fig)
+        self.assertGreater(len(j['data']), 0)
+        lines = vertical_lines(j)
+        for axis in sorted(facet_axes(j)):
+            with self.subTest(axis=axis):
+                got = sorted(x for a, x in lines if a == axis)
+                self.assertEqual(len(got), len(expected), lines)
+                np.testing.assert_allclose(got, sorted(expected), **tol)
+
+    # --- temperature domain: sweep rows past the table ---
+
+    def test_rows_past_the_table_drop_and_the_rest_fit(self):
+        """PMMA's master curve holds the 59 rows within 1 C of its table,
+        and the fit runs."""
+        result = self._pmma()
+        self.assertEqual(len(self._experiment_x(result[0])),
+                         self.N_ROWS - self.N_DROPPED)
+        self.assertGreater(len(result[6]), 0)
+
+    def test_drop_warning_names_rows_sides_and_the_shift_factor_file(self):
+        """One warning names 16 of 75 rows, below 97.19 and above 170.15 C,
+        and the shift-factor file's temperature range, 97.53 to 169.35 C,
+        as the reason."""
+        warnings = self._pmma()[10]
+        self.assertEqual(len(warnings), 1, warnings)
+        text = warnings[0]
+        self.assertTrue(states_count(text, 16, 75), text)
+        cold = self._sweep_row(self.pmma, self.COLD_KEPT)
+        hot = self._sweep_row(self.pmma, self.HOT_KEPT)
+        self.assertIn(f'below {cold:g} °C and above {hot:g} °C', text)
+        self.assertIn('shift-factor file', text)
+        self.assertIn('97.53 to 169.35 °C', text)
+
+    def test_temperature_and_shift_figures_mark_the_last_kept_rows(self):
+        """fig4, fig41 and the shift figure carry lines at the last kept
+        temperatures, 97.19 and 170.15 C, on every facet."""
+        result = self._pmma()
+        edges = [self._sweep_row(self.pmma, self.COLD_KEPT),
+                 self._sweep_row(self.pmma, self.HOT_KEPT)]
+        for index in (4, 5, 7):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], edges, rtol=0, atol=1e-6)
+
+    def test_frequency_figures_mark_the_kept_rows_master_frequencies(self):
+        """fig1/fig11 carry lines at each last kept row's a_T, read along
+        the table's end segment (source omega 1); fig2/fig3 at 1/a_T."""
+        result = self._pmma()
+        omegas = [self._end_segment_a_T(self.pmma_table,
+                                        self._sweep_row(self.pmma, T))
+                  for T in (self.COLD_KEPT, self.HOT_KEPT)]
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index], omegas, rtol=1e-6)
+        for index in (2, 3):
+            with self.subTest(figure=index):
+                self._assert_lines(result[index],
+                                   [1.0 / w for w in omegas], rtol=1e-6)
+
+    def test_every_lined_figure_is_stamped_with_the_drop(self):
+        """Each lined figure carries a caption naming the 16 rows dropped
+        and both last kept temperatures."""
+        result = self._pmma()
+        for index in self.LINED:
+            with self.subTest(figure=index):
+                texts = notices(figure_json(result[index]))
+                self.assertTrue(any(
+                    states_count(t, 16, 75)
+                    and names_number(t, self.COLD_KEPT)
+                    and names_number(t, self.HOT_KEPT) for t in texts),
+                    texts)
+
+    def test_drop_past_one_end_names_and_marks_that_side_only(self):
+        """DGEBA-IPDA drops 4 of 95 rows above 195.98 C; its 99.97 C row,
+        0.03 C past the table's cold end, is kept and gets no line."""
+        result = self._cached('dgeba', self.dgeba, 'temperature',
+                              shift_model='manual',
+                              shiftData=self.dgeba_table)
+        self.assertEqual(len(self._experiment_x(result[0])), 91)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        self.assertTrue(states_count(text, 4, 95), text)
+        self.assertTrue(names_number(text, 195.98), text)
+        self.assertIn('above', text)
+        self.assertNotIn('below', text)
+        self._assert_lines(result[4], [self._sweep_row(self.dgeba, 195.98)],
+                           rtol=0, atol=1e-6)
+
+    def test_rows_past_fifteen_decades_are_kept_and_the_end_drop_counted(
+            self):
+        """The 7 cold rows past 15 decades are kept; only the 3 rows past
+        the table's hot end drop and are reported, of 33, above 80 C, at
+        a_T 1e-3."""
+        T = np.append(np.linspace(0.0, 80.0, 30), [83.0, 85.0, 87.0])
+        data = {'Temperature': T, 'E Storage': 10.0 ** (3.0 - T / 40.0),
+                'E Loss': np.full(len(T), 50.0)}
+        table = {'Temperature': np.linspace(0.0, 80.0, 9),
+                 'a_T': 10.0 ** np.linspace(20, -3, 9)}
+        result = self._run(data, 'temperature', shift_model='manual',
+                           shiftData=table)
+        self.assertEqual(len(self._experiment_x(result[0])), 30)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        self.assertTrue(states_count(text, 3, 33), text)
+        self.assertIn('above 80 °C', text)
+        self.assertNotIn('below', text)
+        self._assert_lines(result[4], [80.0], rtol=0, atol=1e-6)
+        self._assert_lines(result[0], [1e-3], rtol=1e-6)
+
+    def test_table_reaching_every_row_keeps_them_all_unmarked(self):
+        """A table reaching every row of a 0-80 C ramp keeps all 30, even
+        the cold rows it shifts past 15 decades, with no warning, line or
+        drop caption."""
+        T = np.linspace(0.0, 80.0, 30)
+        data = {'Temperature': T, 'E Storage': 10.0 ** (3.0 - T / 40.0),
+                'E Loss': np.full(len(T), 50.0)}
+        table = {'Temperature': np.linspace(0.0, 80.0, 9),
+                 'a_T': 10.0 ** np.linspace(20, -3, 9)}
+        result = self._run(data, 'temperature', shift_model='manual',
+                           shiftData=table)
+        self.assertEqual(len(self._experiment_x(result[0])), len(T))
+        self.assertEqual(result[10], [])
+        for index in self.LINED:
+            with self.subTest(figure=index):
                 self.assertEqual(
-                    [t for t in notices(figure_json(result[index]))
-                     if not t.startswith('temperature view via')], [])
+                    vertical_lines(figure_json(result[index])), [])
+        # fig1 and fig11 carry the fit-quality readout; the rest no caption.
+        for index in (2, 3, 4, 5, 7):
+            with self.subTest(figure=index):
+                self.assertEqual(notices(figure_json(result[index])), [])
 
-    def test_ramp_inside_the_window_is_unmarked(self):
-        """Nothing dropped: no warning, no line, no caption."""
-        result = self._wlf(self._ramp(np.linspace(10.0, 80.0, 30)),
-                           Tg=25.0)
-        self.assertEqual(self._experiment_count(result[0]), 30)
-        self._assert_unmarked(result)
+    def test_line_frequency_follows_the_kept_rows_source_frequency(self):
+        """With a Frequency column the line on fig1 sits at the last kept
+        row's own frequency times its a_T (100 x 0.1 at 40 C), and on fig2
+        at the reciprocal."""
+        T = np.append(np.arange(20.0, 41.0, 1.0), [43.0, 45.0])
+        data = {'Temperature': T, 'E Storage': 10.0 ** (3.0 - T / 40.0),
+                'E Loss': np.full(len(T), 50.0),
+                'Frequency': 10.0 ** (T / 20.0)}
+        table = {'Temperature': [20.0, 30.0, 40.0], 'a_T': [10.0, 1.0, 0.1]}
+        result = self._run(data, 'temperature', shift_model='manual',
+                           shiftData=table)
+        self._assert_lines(result[0], [10.0], rtol=1e-6)
+        self._assert_lines(result[2], [0.1], rtol=1e-6)
 
-    def test_frequency_domain_wlf_view_is_unmarked(self):
-        """The inverse-WLF temperature view of a master curve is unchanged."""
-        result = update_line_chart(
-            upload_init('agilus30 (8) master curve 20C.txt', 'frequency'),
-            number_of_prony=8, smoothness=0.1, fit_settings=True,
-            domain='frequency', shift_model='WLF',
-            Tg=20.0, C1=self.C1, C2=self.C2)
-        self._assert_unmarked(result)
+    def test_a_sweep_viewed_back_at_its_frequency_has_its_own_temperatures(
+            self):
+        """Measured at 20 rad/s, the 15 rows the table reaches are shifted
+        to 20 a_T, with cutoff lines there, and that master curve viewed at
+        20 rad/s through the same table is the 15 rows again, none left
+        out."""
+        # The table's log10 a_T is 4 - 0.2 (T - 10) from 10 to 50 C.
+        kept = np.linspace(12.0, 47.0, 15)
+        T = np.concatenate([[0.0, 4.0], kept, [56.0]])
+        storage, loss = 10.0 ** (9.0 - T / 40.0), 10.0 ** (8.0 - T / 50.0)
+        table = {'Temperature': [10.0, 20.0, 50.0], 'a_T': [1e4, 1e2, 1e-4]}
+        shift = dict(shift_model='manual', shiftData=table,
+                     sweep_frequency=20.0)
+        shifted = self._run({'Temperature': T, 'E Storage': storage,
+                             'E Loss': loss}, 'temperature', **shift)
+        fig1 = figure_json(shifted[0])
+        w, master_storage = panel_values(fig1, 'G Storage', 'Experiment')
+        _, master_loss = panel_values(fig1, 'G Loss', 'Experiment')
+        want = 20.0 * 10.0 ** (4.0 - 0.2 * (kept - 10.0))
+        np.testing.assert_allclose(np.sort(w), want[::-1], rtol=1e-9)
+        self._assert_lines(shifted[0], [want[0], want[-1]], rtol=1e-6)
+        self._assert_lines(shifted[2], [1.0 / want[0], 1.0 / want[-1]],
+                           rtol=1e-6)
+        back = self._run({'Frequency': w, 'E Storage': master_storage,
+                          'E Loss': master_loss}, 'frequency', **shift)
+        self.assertEqual(back[10], [])
+        for panel, values in (("G'", storage[2:-1]), ("G''", loss[2:-1])):
+            with self.subTest(panel=panel):
+                x, y = panel_values(figure_json(back[4]), panel,
+                                    'Experiment')
+                order = np.argsort(x)
+                np.testing.assert_allclose(x[order], kept, rtol=0, atol=1e-6)
+                np.testing.assert_allclose(y[order], values, rtol=1e-9)
 
-    def test_hybrid_window_drop_stays_silent(self):
-        """Hybrid rows past 15 decades still drop with no warning or line."""
-        T = np.linspace(0.0, 80.0, 30)
-        result = self._run(self._ramp(T), shift_model='hybrid', TC=25.0,
-                           C1=30.0, C2=self.C2, Ea=200.0)
-        # The two rows above 76.6 C shift by more than 15 decades.
-        self.assertEqual(self._experiment_count(result[0]), len(T) - 2)
-        self._assert_unmarked(result)
+    # --- frequency domain: master-curve points past the table ---
 
-    def test_shift_table_window_drop_stays_silent(self):
-        """A WLF request whose transform comes from a shift table drops
-        rows silently, as before."""
-        T = np.linspace(0.0, 80.0, 30)
-        Ts = np.linspace(0.0, 80.0, 9)
-        table = {'Temperature': Ts, 'a_T': 10.0 ** np.linspace(20, -3, 9)}
-        result = self._run(self._ramp(T), shift_model='WLF', Tg=25.0,
-                           C1=self.C1, C2=self.C2, shiftData=table)
-        self.assertLess(self._experiment_count(result[0]), len(T))
-        self._assert_unmarked(result)
+    def test_points_past_the_a_T_range_leave_the_temperature_view(self):
+        """PMMA's temperature view keeps 40 of 45 points, 122.8 to 167.7 C,
+        none stacked at the table's 169.35 C; the fit keeps all 45."""
+        result = self._pmma_view()
+        for index in (4, 5):
+            with self.subTest(figure=index):
+                x = self._experiment_x(result[index])
+                self.assertEqual(len(x), self.N_POINTS - self.N_LOW)
+                self.assertAlmostEqual(x.min(), 122.8, delta=0.06)
+                self.assertAlmostEqual(x.max(), 167.7, delta=0.06)
+        self.assertEqual(len(self._experiment_x(result[0])), self.N_POINTS)
+
+    def test_view_warning_names_only_the_end_that_dropped(self):
+        """One warning names 5 of 45 points at the low-frequency end, and
+        no high-frequency end."""
+        warnings = self._pmma_view()[10]
+        self.assertEqual(len(warnings), 1, warnings)
+        text = warnings[0]
+        self.assertTrue(states_count(text, 5, 45), text)
+        self.assertIn('5 at the low-frequency end', text)
+        self.assertNotIn('high', text)
+
+    def test_view_warning_names_both_ends_when_both_dropped(self):
+        """VeroCyan's master curve drops 90 of 665 points, 39 at the low and
+        51 at the high-frequency end."""
+        result = self._cached('verocyan view', self.verocyan_master,
+                              'frequency', shift_model='manual',
+                              shiftData=self.verocyan_table)
+        self.assertEqual(len(result[10]), 1, result[10])
+        (text,) = result[10]
+        self.assertTrue(states_count(text, 90, 665), text)
+        self.assertIn('39 at the low-frequency end', text)
+        self.assertIn('51 at the high-frequency end', text)
+
+    def test_view_warning_counts_the_missing_points_of_a_noisy_table(self):
+        """The a_T range is the table's largest and smallest a_T wherever
+        they sit: with 10^2.4 and 10^-2.2 one row in from the ends, 7 of 25
+        points leave the view and the warning and captions say 7."""
+        table = {'Temperature': [0.0, 10.0, 20.0, 30.0, 40.0],
+                 'a_T': 10.0 ** np.array([1.9, 2.4, 0.0, -2.2, -1.9])}
+        w = 10.0 ** np.linspace(-3.0, 3.0, 25)
+        data = {'Frequency': w, 'E Storage': 1e6 + 1e9 * w**2 / (1 + w**2),
+                'E Loss': 1e9 * w / (1 + w**2)}
+        result = self._run(data, 'frequency', shift_model='manual',
+                           shiftData=table)
+        (text,) = result[10]
+        self.assertTrue(states_count(text, 7, 25), text)
+        self.assertIn('4 at the low-frequency end', text)
+        self.assertIn('3 at the high-frequency end', text)
+        for index in (4, 5):
+            with self.subTest(figure=index):
+                self.assertEqual(len(self._experiment_x(result[index])), 18)
+                texts = notices(figure_json(result[index]))
+                self.assertTrue(any(states_count(t, 7, 25) for t in texts),
+                                texts)
+
+    def test_points_left_out_of_the_view_follow_the_sweep_frequency(self):
+        """Of 25 points from 1e-3 to 1e3 rad/s and a table reaching a_T
+        10^-2.2 to 10^2.4, the view at 10 rad/s leaves out the 8 lowest and
+        at 0.1 rad/s the 7 highest, and says so; the fit is that
+        of the bare master curve."""
+        table = {'Temperature': [0.0, 20.0, 40.0],
+                 'a_T': 10.0 ** np.array([2.4, 0.0, -2.2])}
+        w = 10.0 ** np.linspace(-3.0, 3.0, 25)
+        data = {'Frequency': w, 'E Storage': 1e6 + 1e9 * w**2 / (1 + w**2),
+                'E Loss': 1e9 * w / (1 + w**2)}
+        coefficients = self._run(data, 'frequency')[6]
+        for frequency, n, end, other in ((10.0, 8, 'low', 'high'),
+                                         (0.1, 7, 'high', 'low')):
+            with self.subTest(sweep_frequency=frequency):
+                result = self._run(data, 'frequency', shift_model='manual',
+                                   shiftData=table,
+                                   sweep_frequency=frequency)
+                self.assertEqual(result[6], coefficients)
+                self.assertEqual(len(self._experiment_x(result[4])), 25 - n)
+                (warning,) = result[10]
+                (notice,) = [t for t in notices(figure_json(result[4]))
+                             if 'left out' in t]
+                for text in (warning, notice):
+                    self.assertTrue(states_count(text, n, 25), text)
+                    self.assertIn(f'{n} at the {end}-frequency end', text)
+                    self.assertNotIn(f'{other}-frequency', text)
+
+    def test_view_drop_is_noticed_on_the_temperature_figures_only(self):
+        """fig4/fig41 gain a caption naming the 5 points; no figure gets a
+        line, and the other figures' captions are those of the same fit
+        with no temperature view."""
+        result = self._pmma_view()
+        for index in (4, 5):
+            with self.subTest(figure=index):
+                texts = notices(figure_json(result[index]))
+                self.assertTrue(any(states_count(t, 5, 45)
+                                    for t in texts), texts)
+        for index in self.LINED:
+            with self.subTest(figure=index):
+                self.assertEqual(
+                    vertical_lines(figure_json(result[index])), [])
+        bare = self._cached('pmma bare', self.pmma_master, 'frequency')
+        for index in (0, 1, 2, 3):
+            with self.subTest(figure=index):
+                self.assertEqual(notices(figure_json(result[index])),
+                                 notices(figure_json(bare[index])))
+        self.assertEqual(notices(figure_json(result[7])), [])
 
 
 class TestUpdateLineChartTermLabels(unittest.TestCase):
@@ -1166,6 +1682,9 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
             E_i[-n:], sigma_log_coefficients(cov)[-n:])
         np.testing.assert_allclose(plus, want_plus, rtol=1e-9)
         np.testing.assert_allclose(minus, want_minus, rtol=1e-9)
+        # Plotly draws arrayminus only when the bars are not symmetric.
+        self.assertIsNot(dots.error_y.symmetric, True)
+        self.assertIsNot(dots.error_y.visible, False)
         for bar in (plus, minus):
             self.assertTrue(np.isfinite(bar).all())
             self.assertTrue((bar >= 0).all())
@@ -1173,8 +1692,8 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
         self.assertFalse(np.allclose(plus, minus))
 
     def test_long_term_modulus_line_carries_the_plateau_band(self):
-        # Construction is free; the band is whatever fig3 names
-        # _CREDIBLE_BAND, and its edges are the plateau row's interval.
+        # The band is the fill between two traces fig3 names _CREDIBLE_BAND,
+        # drawn one after the other at the edges of the plateau row's interval.
         for result, (tau_i, E_i, cov) in ((self.result, self.fit),
                                           (self.weak, self.weak_fit)):
             fig3 = result[3]
@@ -1188,7 +1707,7 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
             plateau = self._plateau_rows(result[6])
             self.assertEqual(len(plateau), 1)
             np.testing.assert_allclose(
-                [plateau[0]['E_i_lower'], plateau[0]['E_i_upper']],
+                [plateau[0]['g_i_lower'], plateau[0]['g_i_upper']],
                 [lower, upper], rtol=1e-12)
             x = np.concatenate([np.asarray(t.x, dtype=float) for t in band])
             y = np.concatenate([np.asarray(t.y, dtype=float) for t in band])
@@ -1200,6 +1719,15 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
             on_an_edge = (np.isclose(y, lower, rtol=1e-12)
                           | np.isclose(y, upper, rtol=1e-12))
             self.assertTrue(on_an_edge.all(), y)
+            first, second = band
+            self.assertNotEqual(first.y[0], second.y[0])
+            drawn = list(fig3.data)
+            self.assertEqual(drawn.index(second), drawn.index(first) + 1)
+            self.assertEqual(second.fill, 'tonexty')
+            self.assertEqual(self._rgb(second.fillcolor),
+                             self._rgb(hline.line.color))
+            alpha = float(re.findall(r'[\d.]+', second.fillcolor)[3])
+            self.assertAlmostEqual(alpha, 0.25)
 
     def test_covariance_adds_only_the_plateau_band_to_the_spectrum(self):
         self.assertEqual(
@@ -1249,7 +1777,7 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
         for result in (self.unsmoothed, self.no_cov):
             self.assertGreater(len(result[6]), 0)
             for row in result[6]:
-                self.assertSetEqual(set(row), {'i', 'tau_i', 'E_i'})
+                self.assertSetEqual(set(row), {'i', 'tau_i', 'g_i'})
 
     def test_table_bounds_match_the_spectrum_error_bars(self):
         # Row 'i' is the pre-filter term index, one dot per tau_i in fig3;
@@ -1263,9 +1791,9 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
                 if row['tau_i'] == 'inf':
                     continue
                 self.assertSetEqual(
-                    set(row), {'i', 'tau_i', 'E_i', 'E_i_lower', 'E_i_upper'})
-                lower, upper = row['E_i_lower'], row['E_i_upper']
-                E = row['E_i']
+                    set(row), {'i', 'tau_i', 'g_i', 'g_i_lower', 'g_i_upper'})
+                lower, upper = row['g_i_lower'], row['g_i_upper']
+                E = row['g_i']
                 self.assertTrue(np.isfinite([lower, upper]).all())
                 self.assertGreater(lower, 0.0)
                 self.assertLessEqual(lower, E)
@@ -1290,12 +1818,12 @@ class TestUpdateLineChartCredibleBands(unittest.TestCase):
                 last = table[-1]
                 self.assertEqual(last['tau_i'], 'inf')
                 self.assertEqual(last['i'], len(tau_i))
-                np.testing.assert_allclose(last['E_i'], E_i[0], rtol=1e-12)
-                keys = {'i', 'tau_i', 'E_i'}
+                np.testing.assert_allclose(last['g_i'], E_i[0], rtol=1e-12)
+                keys = {'i', 'tau_i', 'g_i'}
                 if cov is not None:
-                    keys |= {'E_i_lower', 'E_i_upper'}
+                    keys |= {'g_i_lower', 'g_i_upper'}
                     np.testing.assert_allclose(
-                        [last['E_i_lower'], last['E_i_upper']],
+                        [last['g_i_lower'], last['g_i_upper']],
                         self._plateau_interval(E_i[0], cov), rtol=1e-12)
                 for row in table:
                     self.assertSetEqual(set(row), keys)
@@ -1861,7 +2389,7 @@ class TestExtendedFigureAxisPin(unittest.TestCase):
                                       f'fig1 {yaxis}')
 
     def test_tan_delta_figure_ranges_bracket_the_in_window_content(self):
-        """The E' panel is log (range in log10 units), tan delta linear."""
+        """The G Storage panel is log (range in log10 units), tan delta linear."""
         for result, (tau_i, _, _) in self.runs:
             lo, hi = _frequency_window(tau_i)
             fig11 = result[1]
@@ -1984,10 +2512,6 @@ class TestUpdateLineChartTemperaturePronyTerms(unittest.TestCase):
     that carries a size is fitted at that size as given.
     """
 
-    T_REF = 25.0
-    C1 = 17.44
-    C2 = 51.6
-
     # Short ramp, in the spirit of the bundled 1 Hz temperature files (13 and 19
     # rows): far too few points to carry 100 Prony terms.
     SHORT_RAMP = {
@@ -2001,7 +2525,7 @@ class TestUpdateLineChartTemperaturePronyTerms(unittest.TestCase):
             data if data is not None else self.SHORT_RAMP,
             number_of_prony=number_of_prony, smoothness=0.1,
             fit_settings=False, domain='temperature',
-            Tg=self.T_REF, C1=self.C1, C2=self.C2, shift_model='WLF',
+            shift_model='manual', shiftData=_shift_table(),
             **kwargs,
         )
 
@@ -2148,7 +2672,7 @@ class TestUpdateLineChartMaxProny(unittest.TestCase):
         }
         result, expected = self._run_with_spy(
             data, 'temperature',
-            Tg=25.0, C1=17.44, C2=51.6, shift_model='WLF',
+            shift_model='manual', shiftData=_shift_table(),
         )
         self.assertIs(type(result[9]), int)
         self.assertEqual(result[9], expected)
@@ -2239,10 +2763,12 @@ class TestUpdateLineChartValidation(unittest.TestCase):
             self._call(bad, domain='frequency')
 
     def test_zero_storage_error_column_names_that_column(self):
+        # upload_init's keys stay E-named; the message uses the G name the
+        # Uploaded Data table shows for the same column.
         bad = self._freq([1.0, 2.0, 3.0], [100.0, 200.0, 300.0], [10.0, 20.0, 30.0])
         bad['E Storage Error'] = np.asarray([5.0, 0.0, 15.0], float)
         bad['E Loss Error'] = np.asarray([0.5, 1.0, 1.5], float)
-        with self.assertRaisesRegex(ValueError, "'E Storage Error'.*positive"):
+        with self.assertRaisesRegex(ValueError, "'G Storage Error'.*positive"):
             self._call(bad, domain='frequency')
 
     def test_zero_loss_error_column_names_that_column(self):
@@ -2251,7 +2777,7 @@ class TestUpdateLineChartValidation(unittest.TestCase):
         bad = self._freq([1.0, 2.0, 3.0], [100.0, 200.0, 300.0], [10.0, 20.0, 30.0])
         bad['E Storage Error'] = np.asarray([5.0, 10.0, 15.0], float)
         bad['E Loss Error'] = np.asarray([0.5, 0.0, 1.5], float)
-        with self.assertRaisesRegex(ValueError, "'E Loss Error'.*positive"):
+        with self.assertRaisesRegex(ValueError, "'G Loss Error'.*positive"):
             self._call(bad, domain='frequency')
 
     def test_positive_error_columns_pass_validation(self):
@@ -2262,13 +2788,12 @@ class TestUpdateLineChartValidation(unittest.TestCase):
         self.assertEqual(len(self._call(ok, domain='frequency')), 11)
 
     def test_temperature_domain_zero_error_raises_value_error(self):
-        # WLF params chosen as in TestUpdateLineChartErrorColumns so every row
-        # stays inside the valid shift window.
+        # A shift table that reaches every row, so the shift path runs.
         bad = self._temp([10.0, 25.0, 40.0], [100.0, 200.0, 300.0], [10.0, 20.0, 30.0])
         bad['Error'] = np.asarray([1.0, 0.0, 3.0], float)
         with self.assertRaisesRegex(ValueError, "'Error'.*positive"):
             self._call(bad, domain='temperature',
-                       Tg=25.0, C1=17.44, C2=51.6, shift_model='WLF')
+                       shift_model='manual', shiftData=_shift_table())
 
     def test_temperature_domain_zero_error_raises_before_shift_param_shortcut(self):
         # With no shift params the temperature branch returns placeholder
@@ -2319,21 +2844,6 @@ class TestUpdateLineChartErrorColumns(unittest.TestCase):
             'Frequency': np.array([1.0, 2.0, 3.0]),
             'E Storage': np.array([100.0, 200.0, 300.0]),
             'E Loss':    np.array([10.0, 20.0, 30.0]),
-        }
-        if extras:
-            d.update(extras)
-        return d
-
-    @staticmethod
-    def _temp_data(extras=None):
-        # Temperatures stay within the WLF valid window for Tg=25, C2=51.6
-        # (|log10 a_T| < MAX_ABS_LOG10_SHIFT) so tts_temperature_to_frequency_V2
-        # keeps all three rows; the post-shift Frequency sort still reverses
-        # their order, which is what the flow-through test exercises.
-        d = {
-            'Temperature': np.array([10.0, 25.0, 40.0]),
-            'E Storage':   np.array([100.0, 200.0, 300.0]),
-            'E Loss':      np.array([10.0, 20.0, 30.0]),
         }
         if extras:
             d.update(extras)
@@ -2456,29 +2966,34 @@ class TestUpdateLineChartErrorColumns(unittest.TestCase):
         self.assertEqual(spy.call_args.kwargs['std_scale'], 0.5)
 
     def test_temperature_per_modulus_error_columns_flow_through_tts(self):
-        # The temperature branch routes data through tts_temperature_to_frequency_V2,
-        # which reorders rows by post-shift Frequency. The per-row error values
-        # must ride along that reorder so smooth_prony_fit sees them aligned.
-        stor_err = np.array([5.0, 10.0, 15.0])
-        loss_err = np.array([0.5, 1.0, 1.5])
-        data = self._temp_data({
-            'E Storage Error': stor_err,
-            'E Loss Error':    loss_err,
-        })
+        """The sweep's rows reach the fit in master-curve order, ascending
+        a_T, each with its own moduli and its own two errors."""
+        # Neither the upload's order nor its reverse is the fit's, which is
+        # 40, 25, 10 C.
+        data = {
+            'Temperature': np.array([25.0, 10.0, 40.0]),
+            'E Storage': np.array([200.0, 100.0, 300.0]),
+            'E Loss': np.array([20.0, 10.0, 30.0]),
+            'E Storage Error': np.array([10.0, 5.0, 15.0]),
+            'E Loss Error': np.array([1.0, 0.5, 1.5]),
+        }
         with self._spy() as spy:
             update_line_chart(
                 data, number_of_prony=5, smoothness=0.1,
                 fit_settings=False, domain='temperature',
-                Tg=25.0, C1=17.44, C2=51.6, shift_model='WLF',
+                shift_model='manual', shiftData=_shift_table(),
             )
-        kwargs = spy.call_args.kwargs
-        # Each (storage, loss) error pair must still be co-located with its
-        # source row after the frequency-sort reorder. The set of pairs is
-        # therefore invariant under TTS even though the order changes.
-        pairs_out = set(zip(kwargs['E_stor_std'].tolist(),
-                            kwargs['E_loss_std'].tolist()))
-        pairs_in = set(zip(stor_err.tolist(), loss_err.tolist()))
-        self.assertEqual(pairs_out, pairs_in)
+        fit = spy.call_args.kwargs
+        # The table's log10 a_T is 6 - 0.12 (T + 20), shifted here from the
+        # default measurement frequency.
+        np.testing.assert_allclose(np.log10(fit['omega'] / 6.2832),
+                                   [-1.2, 0.6, 2.4])
+        for key, want in (('E_stor', [300.0, 200.0, 100.0]),
+                          ('E_loss', [30.0, 20.0, 10.0]),
+                          ('E_stor_std', [15.0, 10.0, 5.0]),
+                          ('E_loss_std', [1.5, 1.0, 0.5])):
+            with self.subTest(key):
+                np.testing.assert_array_equal(fit[key], want)
 
 
 class TestUpdateLineChartPlotDecimation(unittest.TestCase):
@@ -2523,17 +3038,37 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
         cls.result = update_line_chart(
             cls.uploadData, number_of_prony=10, smoothness=0.0,
             fit_settings=False, domain='frequency',
-            shift_model='WLF', Tg=30.0, C1=17.44, C2=51.6,
+            shift_model='manual', shiftData=_shift_table(),
         )
 
+    def _assert_thinned_across(self, fig, every_x):
+        """Each Experiment trace has at most _PLOT_MAX_POINTS points, starts
+        and ends where every_x does and skips at most two rows at a time,
+        as thinning 5001 rows evenly to 2000 points must."""
+        every_x = np.sort(every_x)
+        traces = [t for t in figure_json(fig)['data']
+                  if t.get('name') == 'Experiment']
+        self.assertEqual(len(traces), 2)
+        for trace in traces:
+            x = np.sort(trace_x(trace))
+            self.assertLessEqual(len(x), _PLOT_MAX_POINTS)
+            np.testing.assert_allclose(x[[0, -1]], every_x[[0, -1]],
+                                       rtol=1e-9)
+            rows = np.interp(x, every_x, np.arange(len(every_x)))
+            np.testing.assert_allclose(rows, np.round(rows), atol=1e-3)
+            self.assertLessEqual(np.round(np.diff(rows)).max(), 3)
+
     def test_large_upload_experiment_traces_are_thinned(self):
+        """Every experiment trace is thinned evenly across the whole range,
+        from the upload's first row to its last."""
         fig1, fig11, _, _, fig4, fig41, _, _, _, _, _ = self.result
-        for fig in (fig1, fig11, fig4, fig41):
-            lengths = self._experiment_lengths(fig)
-            self.assertTrue(lengths)  # experiment traces exist
-            self.assertTrue(all(n <= _PLOT_MAX_POINTS for n in lengths))
-            # thinned, not truncated: still a substantial trace
-            self.assertTrue(all(n > _PLOT_MAX_POINTS // 2 for n in lengths))
+        frequency = self.uploadData['Frequency']
+        # Where _shift_table's log10 a_T, 6 - 0.12 (T + 20), is log10 of w
+        # over the default measurement frequency.
+        temperature = (6.0 - np.log10(frequency / 6.2832)) / 0.12 - 20.0
+        for fig, every_x in ((fig1, frequency), (fig11, frequency),
+                             (fig4, temperature), (fig41, temperature)):
+            self._assert_thinned_across(fig, every_x)
 
     def test_prony_model_traces_untouched(self):
         # The model overlay comes from compute_complex(num_pts=1000), not from
@@ -2562,6 +3097,22 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
             self.assertIn('lower is better', readouts[0])
         for fig in (fig4, fig41):
             self.assertEqual(self._quality_readouts(fig), [])
+
+    def test_misfit_readout_is_the_fits_reduced_chi_squared(self):
+        """The misfit shown is the squared residuals of the coefficient
+        table's series over every row, in units of the 1% error, per degree
+        of freedom: 2 x 5001 residuals less 10 terms and the plateau."""
+        up = self.uploadData
+        storage, loss = _series_moduli(self.result[6], up['Frequency'])
+        sigma = 0.01 * np.hypot(up['E Storage'], up['E Loss'])
+        chi2 = np.sum(((storage - up['E Storage']) / sigma) ** 2
+                      + ((loss - up['E Loss']) / sigma) ** 2)
+        want = chi2 / (2 * self.N_LARGE - 11)
+        for fig in self.result[:2]:
+            (readout,) = self._quality_readouts(fig)
+            shown = re.search(r'misfit \(χ²/ν\) = (\S+)', readout).group(1)
+            # Three significant digits are shown.
+            np.testing.assert_allclose(float(shown), want, rtol=6e-3)
 
     @staticmethod
     def _notices(fig):
@@ -2673,7 +3224,7 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
             freq, es, el, E_stor_std=std, E_loss_std=std,
             N=10, smoothness=0.0, solid=True,
         )
-        coef = {row['i']: row['E_i'] for row in self.result[6]
+        coef = {row['i']: row['g_i'] for row in self.result[6]
                 if row['tau_i'] != 'inf'}
         expected = {i: e for i, e in enumerate(E_i[1:]) if e != 0}
         self.assertEqual(set(coef), set(expected))
@@ -2684,7 +3235,7 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
         result = update_line_chart(
             self._frequency_upload(200), number_of_prony=5, smoothness=0.0,
             fit_settings=False, domain='frequency',
-            shift_model='WLF', Tg=30.0, C1=17.44, C2=51.6,
+            shift_model='manual', shiftData=_shift_table(),
         )
         fig1, _, _, _, fig4, _, _, _, _, _, _ = result
         self.assertTrue(all(n == 200 for n in self._experiment_lengths(fig1)))
@@ -2705,10 +3256,206 @@ class TestUpdateLineChartPlotDecimation(unittest.TestCase):
             fit_settings=False, domain='temperature',
         )
         for fig in (fig4, fig41):
-            lengths = self._experiment_lengths(fig)
-            self.assertTrue(lengths)
-            self.assertTrue(all(n_ <= _PLOT_MAX_POINTS for n_ in lengths))
+            self._assert_thinned_across(fig, data['Temperature'])
             self.assertEqual(len(self._decimation_notices(fig)), 1)
+
+
+def _unresolved_plateau_upload(n_rows):
+    """A 1e6 plateau three decades under a 1e9 peak, noise-free."""
+    tau = np.logspace(-4.0, 4.0, 9)
+    E_input = np.concatenate(
+        ([1e6], np.exp(-(np.log10(tau)) ** 2 / 4.0) * 1e9))
+    df = compute_complex(tau, E_input, num_pts=n_rows)
+    return {
+        'Frequency': df['Frequency'].to_numpy(),
+        'E Storage': df['E Storage'].to_numpy(),
+        'E Loss': df['E Loss'].to_numpy(),
+    }
+
+
+class TestUpdateLineChartPlateauNotice(unittest.TestCase):
+    """fig1 and fig11 carry a notice when the fit's equilibrium modulus is
+    above zero but not distinguishable from it, naming the BIC test but no
+    number. No other figure carries it, and it sits directly above the
+    fit-quality readout."""
+
+    MARK = 'not distinguishable from zero'
+    # A shift-factor table on a frequency upload builds fig4, fig41 and the
+    # shift figure too, so the figures without the notice can be checked.
+    SHIFT = dict(shift_model='manual', shiftData=_shift_table())
+    # DGEBA-IPDA under Booij-Thoone at its tan delta peak drops 4 of 95 rows.
+    DGEBA = 'dgeba-ipda-wide-bar-1Hz_temp.tsv'
+    _cache = {}
+
+    @classmethod
+    def setUpClass(cls):
+        Config.FILES_DIRECTORY = TRIVE_FILES_DIR
+
+    @staticmethod
+    def _run(upload, doctor=None, **kwargs):
+        """(result, fit kwargs, fit output) for one update_line_chart call;
+        doctor, when given, rewrites the fit-quality result the chart sees."""
+        fits = []
+
+        def recording_fit(**fit_kwargs):
+            tau_i, E_i, quality = smooth_prony_fit(**fit_kwargs)
+            if doctor is not None:
+                quality = doctor(quality)
+            fits.append((fit_kwargs, (tau_i, E_i, quality)))
+            return tau_i, E_i, quality
+
+        with patch('app.trive.chart.smooth_prony_fit',
+                   side_effect=recording_fit):
+            result = update_line_chart(upload, **kwargs)
+        (fit_kwargs, out), = fits
+        return result, fit_kwargs, out
+
+    @classmethod
+    def _unresolved(cls, smoothness=0.3, doctor=None, key=None):
+        key = key or ('unresolved', smoothness)
+        if key not in cls._cache:
+            cls._cache[key] = cls._run(
+                _unresolved_plateau_upload(200), doctor=doctor,
+                number_of_prony=10, smoothness=smoothness,
+                fit_settings=False, domain='frequency',
+                relative_error=0.2, **cls.SHIFT)
+        return cls._cache[key]
+
+    @classmethod
+    def _bt_drop(cls):
+        """The DGEBA-IPDA sweep under Booij-Thoone at its tan delta peak,
+        whose hottest rows are dropped before the fit; its plateau is
+        unresolved under 100% errors."""
+        if 'bt' not in cls._cache:
+            with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+                upload = upload_init(cls.DGEBA, 'temperature')
+            Tg = estimate_tg(upload['Temperature'], upload['E Storage'],
+                             upload['E Loss'])[0]
+            cls._cache['bt'] = (len(upload['Temperature']), cls._run(
+                upload, number_of_prony=8, smoothness=0.1,
+                fit_settings=True, domain='temperature',
+                relative_error=1.0, shift_model='BT', Tg=Tg))
+        return cls._cache['bt']
+
+    EXPECTED = 'equilibrium modulus not distinguishable from zero (BIC)'
+
+    @classmethod
+    def _plateau_notices(cls, fig):
+        return [a.text for a in fig.layout.annotations
+                if a.name == 'figure-notice' and cls.MARK in (a.text or '')]
+
+    @staticmethod
+    def _stacked(fig):
+        """Caption texts bottom row first, and how many rows they use."""
+        captions = sorted(
+            (a for a in fig.layout.annotations if a.name == 'figure-notice'),
+            key=lambda a: a.y)
+        return [a.text for a in captions], len({a.y for a in captions})
+
+    def _assert_noticed(self, run):
+        result, _, (_, E_i, quality) = run
+        self.assertGreater(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, True)
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                self.assertEqual(self._plateau_notices(result[index]),
+                                 [self.EXPECTED])
+
+    def _assert_unnoticed(self, run):
+        result = run[0]
+        for index in (0, 1, 2, 3, 4, 5, 7):
+            with self.subTest(figure=index):
+                self.assertEqual(self._plateau_notices(result[index]), [])
+
+    def test_only_the_complex_figures_carry_the_notice(self):
+        """An unresolved plateau above zero is noticed on fig1 and fig11,
+        and on no other figure."""
+        result = self._unresolved()[0]
+        self._assert_noticed(self._unresolved())
+        for index in (2, 3, 4, 5, 7):
+            with self.subTest(figure=index):
+                self.assertEqual(self._plateau_notices(result[index]), [])
+
+    def test_pinned_plateau_has_no_notice(self):
+        """A plateau pinned at exactly 0 is not noticed, though its verdict
+        is True; the same curve fitted with a free plateau is."""
+        self._assert_noticed(self._unresolved(0.3))
+        pinned = self._unresolved(4.3)
+        _, _, (_, E_i, quality) = pinned
+        self.assertEqual(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, True)
+        self._assert_unnoticed(pinned)
+
+    def test_distinguishable_plateau_has_no_notice(self):
+        """A plateau the data resolve is not noticed."""
+        self._assert_noticed(self._unresolved())
+        resolved = self._run(
+            upload_init('agilus30 (8) master curve 20C.txt', 'frequency'),
+            number_of_prony=5, smoothness=0.3, fit_settings=False,
+            domain='frequency', relative_error=0.01, **self.SHIFT)
+        _, _, (_, E_i, quality) = resolved
+        self.assertGreater(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, False)
+        self._assert_unnoticed(resolved)
+
+    def test_missing_verdict_has_no_notice(self):
+        """With plateau_indistinguishable None there is no notice, on the
+        fit that is noticed when it is set."""
+        self._assert_noticed(self._unresolved())
+        missing = self._unresolved(doctor=lambda q: q._replace(
+            plateau_indistinguishable=None), key='missing')
+        self.assertGreater(missing[2][1][0], 0.0)
+        self._assert_unnoticed(missing)
+
+    def test_notice_appears_without_the_readout(self):
+        """The notice does not depend on the readout being stamped."""
+        bare = self._unresolved(doctor=lambda q: q._replace(
+            chi2_reduced=None, curvature=None, neg_log_posterior=None),
+            key='bare')
+        for index in (0, 1):
+            self.assertEqual(
+                [t for t in notices(figure_json(bare[0][index]))
+                 if 'lower is better' in t], [])
+        self._assert_noticed(bare)
+
+    def test_notice_sits_directly_above_the_readout(self):
+        """Bottom up: readout, plateau notice, then the grid suggestion and
+        the Booij-Thoone drop notice in their usual order, each on its own
+        row."""
+        _, run = self._bt_drop()
+        self._assert_noticed(run)
+        result = run[0]
+        plateau = self.EXPECTED
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                texts, rows = self._stacked(result[index])
+                readout = [t for t in texts if 'lower is better' in t]
+                suggestion = [t for t in texts if t.startswith(SUGGESTION)]
+                drop = [t for t in texts if 'rows dropped' in t]
+                self.assertEqual(
+                    (len(readout), len(suggestion), len(drop)), (1, 1, 1))
+                self.assertEqual(texts,
+                                 readout + [plateau] + suggestion + drop)
+                self.assertEqual(rows, len(texts))
+
+    def test_notice_sits_below_the_decimation_notice(self):
+        """On a decimated upload the decimation notice stacks above the
+        plateau notice, which stays directly above the readout."""
+        result, _, (_, E_i, quality) = self._run(
+            _unresolved_plateau_upload(5001), number_of_prony=10,
+            smoothness=0.3, fit_settings=False, domain='frequency',
+            relative_error=0.5)
+        self.assertGreater(E_i[0], 0.0)
+        self.assertIs(quality.plateau_indistinguishable, True)
+        plateau = self.EXPECTED
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                texts, rows = self._stacked(result[index])
+                readout = [t for t in texts if 'lower is better' in t]
+                decimation = [t for t in texts if 'decimated by' in t]
+                self.assertEqual((len(readout), len(decimation)), (1, 1))
+                self.assertEqual(texts, readout + [plateau] + decimation)
+                self.assertEqual(rows, len(texts))
 
 
 class TestAnnotateGridSuggestion(unittest.TestCase):
@@ -2731,6 +3478,19 @@ class TestAnnotateGridSuggestion(unittest.TestCase):
                     self.assertEqual(
                         [(a.name, a.text) for a in fig.layout.annotations],
                         [('figure-notice', f'{SUGGESTION}{size}')])
+
+    def test_resolution_is_rounded_to_the_nearest_whole_term(self):
+        """19.6 terms count as 20 and 19.4 as 19, both for the size and for
+        whether the request falls short of them."""
+        for requested_n, resolution, want in (
+                (10, 19.6, [f'{SUGGESTION}30']),
+                (10, 19.4, [f'{SUGGESTION}29']),
+                (19, 19.6, [f'{SUGGESTION}30']),
+                (19, 19.4, [])):
+            with self.subTest(requested_n=requested_n,
+                              resolution=resolution):
+                for fig in self._stamp(requested_n, resolution, 100):
+                    self.assertEqual(suggestions(fig), want)
 
     def test_cap_limits_the_suggested_size(self):
         for fig in self._stamp(10, 20, 25):
@@ -2803,8 +3563,8 @@ class TestUpdateLineChartGridSuggestion(unittest.TestCase):
                         self.assertEqual(suggestions(fig), [])
 
     def test_only_the_complex_figures_carry_it(self):
-        result, _ = self._run(4, 0.3, shift_model='WLF', Tg=30.0,
-                              C1=17.44, C2=51.6)
+        result, _ = self._run(4, 0.3, shift_model='manual',
+                              shiftData=_shift_table())
         self.assertTrue(suggestions(result[0]))
         for index in (2, 3, 4, 5, 7):
             with self.subTest(figure=index):
@@ -2838,31 +3598,35 @@ class TestUpdateLineChartGridSuggestion(unittest.TestCase):
         for fig in result[:6]:
             self.assertEqual(suggestions(fig), [])
 
-    def test_measures_the_grid_the_fit_ran_with(self):
-        # A temperature fit sent no grid size is sized from the transformed
-        # span, so the suggestion compares against the fit's len(tau_i).
-        T = np.linspace(0.0, 80.0, 13)
-        with patch('app.trive.chart.smooth_prony_fit',
-                   wraps=smooth_prony_fit) as fit, \
-                patch('app.trive.chart._annotate_grid_suggestion') as stamp:
-            result = update_line_chart(
-                {'Temperature': T,
-                 'E Storage': np.linspace(1000.0, 10.0, len(T)),
-                 'E Loss': np.full(len(T), 50.0)},
-                number_of_prony=None, smoothness=0.1,
+    def test_omitted_size_is_judged_by_the_grid_the_server_chose(self):
+        """A PMMA sweep sent no grid size is fitted with 49 terms. The
+        caption asks for more than those 49 where the data support more, and
+        is absent where they support fewer, though a grid of 6 is told to
+        grow there."""
+        with patch.object(Config, 'FILES_DIRECTORY', DYNAMFIT_DIR):
+            sweep = upload_init('PMMA-R09-1Hz_temp-sweep-clean.csv',
+                                'temperature')
+            table = upload_init('PMMA-R09-shift-factors-148C.csv', 'shift')
+
+        def run(N, smoothness):
+            return update_line_chart(
+                sweep, number_of_prony=N, smoothness=smoothness,
                 fit_settings=False, domain='temperature',
-                Tg=25.0, C1=17.44, C2=51.6, shift_model='WLF',
-            )
-        N = fit.call_args.kwargs['N']
-        self.assertLess(N, 100)
-        args = inspect.signature(figures._annotate_grid_suggestion).bind(
-            *stamp.call_args.args, **stamp.call_args.kwargs).arguments
-        figs = list(args['figs'])
-        self.assertEqual(len(figs), 2)
-        self.assertIs(figs[0], result[0])
-        self.assertIs(figs[1], result[1])
-        self.assertEqual(args['requested_n'], N)
-        self.assertEqual(args['max_prony'], result[9])
+                relative_error=self.RELATIVE_ERROR, shift_model='manual',
+                shiftData=table)
+
+        supported, unsupported, coarse = run(None, 0.01), run(None, 0.3), \
+            run(6, 0.3)
+        for result in (supported, unsupported):
+            self.assertIn('49-Term Prony', [t.name for t in result[0].data])
+        for index in (0, 1):
+            with self.subTest(figure=index):
+                (caption,) = suggestions(supported[index])
+                size = int(caption[len(SUGGESTION):])
+                self.assertGreater(size, 49)
+                self.assertLessEqual(size, supported[9])
+                self.assertEqual(suggestions(unsupported[index]), [])
+                self.assertEqual(len(suggestions(coarse[index])), 1)
 
 
 class TestUpdateLineChartLowSmoothnessGridSuggestion(unittest.TestCase):

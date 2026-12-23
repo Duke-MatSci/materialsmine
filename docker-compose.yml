@@ -122,6 +122,7 @@ services:
       - FUSEKI_DATASET=${FUSEKI_DATASET}
       - FUSEKI_USER=${FUSEKI_USER}
       - FUSEKI_PWD=${FUSEKI_PWD}
+      - SHIB_SHARED_SECRET=${SHIB_SHARED_SECRET}
     ports:
       - '3001:3001' # HTTP/App port
       - '3002:3002' # worker

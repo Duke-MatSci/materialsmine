@@ -8,6 +8,7 @@ const {
 } = require('../../../src/graphql/resolver');
 const CuratedSamples = require('../../../src/models/curatedSamples');
 const { mockDBXmlDataList, mockDBXmlData } = require('../../mocks');
+const { userRoles } = require('../../../config/constant');
 
 const { expect } = chai;
 
@@ -136,7 +137,11 @@ describe('XmlData Resolver Unit Tests:', function () {
     it('should return an xmldata', async () => {
       sinon.stub(XmlData, 'findOne').returns(mockDBXmlData);
 
-      const result = await xmlViewer({}, { input }, { req });
+      const result = await xmlViewer(
+        {},
+        { input },
+        { req, user: { roles: userRoles.isAdmin }, isAuthenticated: true }
+      );
 
       expect(result).to.have.property('xmlString');
       expect(result).to.have.property('title');

@@ -25,6 +25,7 @@ import {
   splitChart,
   buildLayout,
   heightCorrection,
+  figureRoom,
   NARROW_WIDTH,
   MAX_HEIGHT_PASSES,
   RESIZE_DEBOUNCE_MS,
@@ -70,10 +71,24 @@ const correctHeight = async (el: any, legendBelow: boolean) => {
     if (!full?._size) return;
     plotRightInset.value = Math.round(full._size.r);
     if (pass === MAX_HEIGHT_PASSES) return;
-    const update = heightCorrection(full._size, full.height, window.innerHeight, legendBelow);
+    const update = heightCorrection(full._size, full.height, firstScreenRoom(), legendBelow);
     if (!update) return;
     await Plotly.relayout(el, update);
   }
+};
+
+// Room from the figure's top to the window bottom on the page's first screen:
+// content scrolled to the top and the toolbar shown, so neither scrolling nor
+// the toolbar hiding (which lifts the scroller) changes the cap. Below the
+// stacked-layout width the room is the whole window (see figureRoom).
+const firstScreenRoom = (): number => {
+  const el = plotlyView.value;
+  if (!el) return window.innerHeight;
+  const top = el.getBoundingClientRect().top;
+  const scroller = el.closest('.md-app-scroller') as HTMLElement | null;
+  const lift = scroller ? parseFloat(getComputedStyle(scroller).marginTop) || 0 : 0;
+  const scrolled = scroller ? scroller.scrollTop : window.scrollY;
+  return figureRoom(window.innerWidth, window.innerHeight, top + scrolled - lift);
 };
 
 let lastWidth = 0;
@@ -86,7 +101,7 @@ const draw = async (fresh: boolean) => {
   if (!el || width <= 0) return;
   lastWidth = width;
   const { data, layout } = chartParts.value;
-  const sized = buildLayout(layout, width, window.innerHeight);
+  const sized = buildLayout(layout, width, firstScreenRoom());
   // A new chart starts fresh; a resize redraws in place and keeps the user's
   // zoom (buildLayout sets a constant uirevision).
   if (fresh) {

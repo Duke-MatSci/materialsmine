@@ -52,7 +52,7 @@ DYNAMFIT_DATASETS = {
                                'frequency', None),
     'PMMA R09 (dynamfit)': ('PMMA-R09-master-clean-148C.csv',
                             'frequency', None),
-    'dgeba-ipd (dynamfit)': ('dgeba-ipd-wide-bar-170C_mastercurve.tsv',
+    'dgeba-ipda (dynamfit)': ('dgeba-ipda-wide-bar-170C_mastercurve.tsv',
                              'frequency', None),
     'fisher PC (dynamfit)': ('fisher-polycarbonate-150C_mastercurve.csv',
                              'frequency', None),

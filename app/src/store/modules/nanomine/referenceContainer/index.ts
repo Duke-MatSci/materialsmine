@@ -125,13 +125,6 @@ export default {
           venue: 'Scientific Report',
           date: '2018',
         },
-        '10.1186/s13321-021-00502-6': {
-          authors: 'Hu, Bingyin, Anqi Lin, and L. Catherine Brinson',
-          title:
-            'ChemProps: A RESTful API enabled database for composite polymer name standardization.',
-          venue: 'Journal of cheminformatics 13.1 (2021): 1-13',
-          date: '2021',
-        },
         '10.1021/acs.jcim.7b00425': {
           authors: 'Probst, Daniel, and Jean-Louis Reymond',
           title:

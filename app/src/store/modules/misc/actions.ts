@@ -64,7 +64,7 @@ interface HashQueryRequest extends IDBRequest {
 
 export default {
   async uploadFile(
-    { commit, rootGetters }: ActionContext<MiscState, RootState>,
+    { commit, dispatch, rootGetters }: ActionContext<MiscState, RootState>,
     { file = null, isTemp = true, isVisualizationCSV = false }: UploadFilePayload
   ): Promise<UploadFileResponse> {
     if (!file) return { fileName: null, fileLink: null };
@@ -89,6 +89,20 @@ export default {
         },
         body: formData,
       });
+      // Success is 201, so test res.ok rather than a specific code. Without
+      // this the error body falls through to the destructure below and the
+      // caller sees an empty filename instead of a failure.
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({} as { message?: string }));
+        if (res.status === 401) {
+          dispatch('auth/sessionExpired', null, { root: true });
+        }
+        throw new Error(
+          res.status === 401
+            ? 'Your session expired. Please log in again.'
+            : body?.message ?? 'File Upload Error'
+        );
+      }
       const resData: UploadedFileData = await res.json();
       const { filename, swaggerFilename } = resData?.files?.[0] ?? {
         filename: '',
@@ -104,7 +118,7 @@ export default {
     return { fileName, fileLink };
   },
   async deleteFile(
-    { commit, rootGetters }: ActionContext<MiscState, RootState>,
+    { commit, dispatch, rootGetters }: ActionContext<MiscState, RootState>,
     { name = null, link = null, isTemp = true }: DeleteFilePayload
   ): Promise<DeleteFileResponse> {
     if (!link && !name) return { deleted: false, error: null };
@@ -123,6 +137,9 @@ export default {
       if (req.status !== 200) {
         let res: { message?: string } | undefined;
         if (req.status === 400) res = await req.json();
+        if (req.status === 401) {
+          dispatch('auth/sessionExpired', null, { root: true });
+        }
         throw new Error(res?.message ?? 'Something went wrong');
       }
       commit('setUploadedFile', '');

@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const {
   getKnowledge,
-  getFacetValues,
   getAllCharts,
   getAllDatasets,
   getSparql,
@@ -15,16 +14,12 @@ const { getInternal } = require('../middlewares/isInternal');
 const { isKnowledgeCached } = require('../middlewares/knowledge-cache');
 const { validateFavoriteChart } = require('../middlewares/validations');
 const { latencyTimer } = require('../middlewares/latencyTimer');
+const isAdmin = require('../middlewares/isAdmin');
 const {
   addFavoriteChart,
   getFavoriteCharts,
   removeFavoriteChart
 } = require('../controllers/favoritesController');
-
-/**
- * Internal KG Wrapper Routes
- */
-router.route('/').get(getFacetValues);
 
 /**
  * External API KG Wrapper Routes
@@ -56,7 +51,7 @@ router.route('/instance').get(getInstanceFromKnowledgeGraph);
 router
   .route('/sparql')
   .post(isAuth, isKnowledgeCached, getSparql)
-  .delete(isAuth, getSparql)
+  .delete(isAuth, isAdmin, getSparql)
   .get(isKnowledgeCached, getSparql);
 
 router.route('/getdoi/:doi([^/]*)').get(getDoiInfo);

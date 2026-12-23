@@ -1,6 +1,7 @@
 const MaterialTemplate = require('../../../models/xlsxCurationList');
 const errorFormater = require('../../../utils/errorFormater');
 const paginator = require('../../../utils/paginator');
+const escapeRegExp = require('../../../utils/escapeRegExp');
 
 const materialQuery = {
   getXlsxCurationList: async (_, { input }, { req, isAuthenticated }) => {
@@ -10,7 +11,7 @@ const materialQuery = {
       return errorFormater('not authenticated', 401);
     }
     const { field, pageSize, pageNumber } = input;
-    const filter = field ? { field: { $regex: new RegExp(field.toString(), 'gi') } } : {};
+    const filter = field ? { field: { $regex: new RegExp(escapeRegExp(field.toString()), 'gi') } } : {};
     try {
       const pagination = pageSize || pageNumber ? paginator(await MaterialTemplate.countDocuments(filter), pageNumber, pageSize) : paginator(await MaterialTemplate.countDocuments(filter));
       const curatedList = await MaterialTemplate

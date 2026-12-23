@@ -33,13 +33,6 @@
   }
 }
 
-// ChemProps.vue
-.chemprops {
-  html {
-    scroll-behavior: smooth;
-  }
-}
-
 // CsvPlotter.vue
 .section_CSVPlotter {
   .upload {
@@ -427,6 +420,12 @@
     &--below {
       position: static !important;
       margin-top: 0.8rem;
+      max-width: 100%;
+    }
+
+    &--tab {
+      position: static !important;
+      margin-bottom: 0.8rem;
       max-width: 100%;
     }
 

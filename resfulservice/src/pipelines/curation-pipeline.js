@@ -3,6 +3,7 @@ const {
 } = require('mongoose');
 const XmlData = require('../models/xmlData');
 const { CurationStateSubstitutionMap } = require('../../config/constant');
+const escapeRegExp = require('../utils/escapeRegExp');
 // const oldXmlAuthorLocation =
 //   'content.PolymerNanocomposite.DATA_SOURCE.Citation.CommonFields.Author';
 // const newXmlAuthorLocation = 'object.DATA_SOURCE.Citation.CommonFields.Author';
@@ -14,13 +15,14 @@ exports.curationSearchQuery = async (input) => {
   const curationState = input?.filter?.curationState;
   const user = input?.filter?.user;
   const author = input?.filter?.author;
-  const xmlDataFilter = param
-    ? { title: { $regex: new RegExp(param.toString(), 'gi') } }
+  const escapedParam = param ? escapeRegExp(param.toString()) : null;
+  const xmlDataFilter = escapedParam
+    ? { title: { $regex: new RegExp(escapedParam, 'gi') } }
     : {};
-  const curationSampleFilter = param
+  const curationSampleFilter = escapedParam
     ? {
         'object.DATA_SOURCE.Citation.CommonFields.Title': {
-          $regex: new RegExp(param.toString(), 'gi')
+          $regex: new RegExp(escapedParam, 'gi')
         }
       }
     : {};

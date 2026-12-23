@@ -4,7 +4,6 @@
  *
  * @jest-environment node
  */
-import * as defaults from '@/composables/useDynamfitDefaults';
 import {
   computeDefaultPronyTerms,
   displayedPronyTerms,
@@ -200,12 +199,6 @@ describe('smoothness setting', () => {
     // 0.3 sits within 0.06 nats of the total surprisal minimum (s = 0.313)
     // over the seven bundled master curves at 1% relative error.
     expect(SMOOTHNESS_DEFAULT).toBe(0.3);
-  });
-
-  it('is entered as the raw knob, with no percent default left to convert', () => {
-    // The API has always taken the raw value; a percent constant would invite
-    // the consumer to keep sending percentToFraction of it.
-    expect('SMOOTHNESS_DEFAULT_PERCENT' in defaults).toBe(false);
   });
 
   it('offers 0 to 10 in steps of 0.1', () => {

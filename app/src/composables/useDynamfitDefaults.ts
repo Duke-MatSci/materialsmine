@@ -58,6 +58,13 @@ export const SMOOTHNESS_STEP = 0.1;
 export const ERROR_SCALE_DEFAULT = 1.0;
 export const ERROR_SCALE_STEP = 0.1;
 
+/**
+ * Measurement frequency of the ω-T transform, in rad/s: 1 Hz to five figures.
+ * A temperature sweep is taken as measured at it, and a master curve's
+ * temperature view is drawn at it.
+ */
+export const SWEEP_FREQUENCY_DEFAULT = 6.2832;
+
 /** Convert a percentage from the settings inputs into the fraction the API wants. */
 export function percentToFraction(percent: number): number {
   if (!Number.isFinite(percent)) return percent;

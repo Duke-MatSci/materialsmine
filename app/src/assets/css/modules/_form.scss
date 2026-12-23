@@ -73,6 +73,14 @@
                 border-bottom: 1.4px solid rgba($primary, .3);
             }
         }
+
+        &--half {
+            width: 40%;
+            flex: none;
+            &:disabled {
+                border-bottom-style: dotted;
+            }
+        }
     }
 
 
