@@ -78,7 +78,7 @@ router
 
 router
   .route('/publishsdd')
-  .post(isAuth, latencyTimer, curationController.sddCurationETL);
+  .post(isAuth, isAdmin, latencyTimer, curationController.sddCurationETL);
 
 router
   .route('/newsampleid')
@@ -86,10 +86,10 @@ router
 
 router.route('/xml').post(isAuth, latencyTimer, curationController.curateXml);
 
-router.route('rehydrate').patch(isAuth, curationController.curationRehydration);
+router.route('rehydrate').patch(isAuth, isAdmin, curationController.curationRehydration);
 
 router
   .route('/dataset/:id')
-  .delete(isAuth, latencyTimer, curationController.deleteDataset);
+  .delete(isAuth, isAdmin, latencyTimer, curationController.deleteDataset);
 
 module.exports = router;

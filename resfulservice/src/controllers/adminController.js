@@ -6,6 +6,7 @@ const { default: axios } = require('axios');
 const { successWriter, errorWriter } = require('../utils/logWriter');
 const { setInternal } = require('../middlewares/isInternal');
 const latency = require('../middlewares/latencyTimer');
+const escapeRegExp = require('../utils/escapeRegExp');
 /**
  * Initialize Elastic Search
  * @param {*} req
@@ -247,18 +248,20 @@ exports.getDatasetProperties = async (req, res, next) => {
     }
     let filter = {};
     const searchQueryArr = searchQuery.split(' ');
+    const escaped = escapeRegExp(searchQuery);
     if (searchQueryArr.length >= 2) {
+      const escapedFirst = escapeRegExp(searchQueryArr[0]);
       filter = {
         $or: [
           {
             label: {
-              $regex: new RegExp(`^${searchQuery}|${searchQuery}$`, 'gi')
+              $regex: new RegExp(`^${escaped}|${escaped}$`, 'gi')
             }
           },
           {
             label: {
               $regex: new RegExp(
-                `^${searchQueryArr[0]}|${searchQueryArr[0]}$`,
+                `^${escapedFirst}|${escapedFirst}$`,
                 'gi'
               )
             }
@@ -267,7 +270,7 @@ exports.getDatasetProperties = async (req, res, next) => {
       };
     } else {
       filter = {
-        label: { $regex: new RegExp(`^${searchQuery}|${searchQuery}$`, 'gi') }
+        label: { $regex: new RegExp(`^${escaped}|${escaped}$`, 'gi') }
       };
     }
     const datasetProperties = await DatasetProperty.find(filter).select(

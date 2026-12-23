@@ -106,7 +106,7 @@ describe('Curation Controller', function () {
 
       expect(result).to.have.property('message');
       expect(result.message).to.equal(
-        'Base Schema curation object not sent',
+        'Base Schema curation object not sent or empty',
         'createXlsxObject'
       );
     });
