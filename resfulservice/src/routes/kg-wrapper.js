@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const {
   getKnowledge,
-  getFacetValues,
   getAllCharts,
   getAllDatasets,
   getSparql,
@@ -21,11 +20,6 @@ const {
   getFavoriteCharts,
   removeFavoriteChart
 } = require('../controllers/favoritesController');
-
-/**
- * Internal KG Wrapper Routes
- */
-router.route('/').get(getFacetValues);
 
 /**
  * External API KG Wrapper Routes

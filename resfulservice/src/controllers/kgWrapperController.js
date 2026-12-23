@@ -142,27 +142,6 @@ exports.outboundRequest = async (req, next) => {
  * @param {*} next
  * @returns {*} response
  */
-exports.getFacetValues = async (req, res, next) => {
-  const log = req.logger;
-  log.info('getFacetValues(): Function entry');
-  try {
-    const response = await _outboundRequest(req, next);
-    successWriter(req, { message: 'success' }, 'getFacetValues');
-    return res.status(200).json({
-      response
-    });
-  } catch (err) {
-    next(errorWriter(req, err, 'getFacetValues'));
-  }
-};
-
-/**
- * getKnowledge - Retrieves data from the KG
- * @param {*} req
- * @param {*} res
- * @param {*} next
- * @returns {*} response
- */
 exports.getKnowledge = async (req, res, next) => {
   try {
     successWriter(
