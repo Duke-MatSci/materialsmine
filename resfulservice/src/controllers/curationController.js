@@ -777,7 +777,7 @@ exports.getCurationXml = async (req, res, next) => {
   const { controlID } = params;
 
   try {
-    const escapedId = controlID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escapedId = escapeRegExp(controlID);
     const regex = new RegExp(escapedId, 'i');
 
     // Perform searches on both collections simultaneously using Promise.all
