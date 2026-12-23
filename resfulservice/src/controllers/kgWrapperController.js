@@ -185,6 +185,9 @@ exports.getKnowledge = async (req, res, next) => {
  * @param {*} next
  * @returns {*} response.data
  */
+const FORBIDDEN_SPARQL = /\bSERVICE\s*<[^>]*>/i;
+const SPARQL_WRITE_OPS = /^\s*(INSERT|DELETE|LOAD|CLEAR|DROP|CREATE|COPY|MOVE|ADD)\b/im;
+
 exports.getSparql = async (req, res, next) => {
   const log = req.logger;
   log.info('getSparql(): Function entry');
@@ -193,6 +196,24 @@ exports.getSparql = async (req, res, next) => {
     if (!query) {
       return next(
         errorWriter(req, 'Missing query in request', 'getSparql', 422)
+      );
+    }
+
+    if (typeof query !== 'string' || query.length > 50000) {
+      return next(
+        errorWriter(req, 'Invalid or oversized query', 'getSparql', 400)
+      );
+    }
+
+    if (FORBIDDEN_SPARQL.test(query)) {
+      return next(
+        errorWriter(req, 'SERVICE federation is not allowed', 'getSparql', 403)
+      );
+    }
+
+    if (SPARQL_WRITE_OPS.test(query)) {
+      return next(
+        errorWriter(req, 'Write operations are not allowed on the query endpoint', 'getSparql', 403)
       );
     }
 
