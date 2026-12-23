@@ -88,7 +88,14 @@ exports.authenticationService = async (req, res, next) => {
   if (currentEnv === 'dev') return this.devLoginService(req, res, next);
 
   try {
-    // 2. Auth service
+    // 2. Verify request came through Shibboleth (via Apache proxy)
+    const shibSecret = env.SHIB_SHARED_SECRET;
+    if (shibSecret && req.headers['x-shib-auth'] !== shibSecret) {
+      logger.error('authenticationService(): Rejected request — missing or invalid Shibboleth proxy header');
+      return res.status(403).json({ error: 'Authentication must go through the identity provider' });
+    }
+
+    // 3. Auth service
     if (!req.headers[env.MM_AUTH_EMAIL_HEADER]) {
       logger.info('authenticationService(): userEmail Error: No user info, auth service failure');
       return res.redirect(req.env.ROUTER);
