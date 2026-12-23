@@ -5,8 +5,16 @@ const XLSX = require('xlsx');
 const { errorWriter } = require('../utils/logWriter');
 const {
   ManagedServiceRegister,
-  MGD_SVC_ERR_CODE
+  MGD_SVC_ERR_CODE,
+  userRoles
 } = require('../../config/constant');
+
+const ADMIN_ONLY_SERVICES = new Set([
+  'ontology',
+  'validate-ontology',
+  'inference-status',
+  'delete-nanopub'
+]);
 const { signToken } = require('../utils/jwtService');
 const latency = require('../middlewares/latencyTimer');
 // const { parseXmlAndExtractTables } = require('../utils/iterator');
@@ -41,13 +49,33 @@ exports.manageServiceRequest = async (req, res, next) => {
       );
     }
 
+    if (ADMIN_ONLY_SERVICES.has(appName)) {
+      if (!req.user) {
+        return next(
+          errorWriter(req, 'Not authenticated', 'manageServiceRequest', 401)
+        );
+      }
+      if (req.user.roles !== userRoles.isAdmin) {
+        return next(
+          errorWriter(req, 'Admin access required', 'manageServiceRequest', 403)
+        );
+      }
+    }
+
+    if (controlId && !/^[a-zA-Z0-9_-]+$/.test(controlId)) {
+      return next(
+        errorWriter(req, 'Invalid resource identifier', 'manageServiceRequest', 400)
+      );
+    }
+
     req.reqId = reqId;
+    const basePath = `${req.env?.MANAGED_SERVICE_ADDRESS}${ManagedServiceRegister[appName === 'loadxml' ? 'tri-ve' : appName]}`;
     if (appName === 'loadxml') {
-      req.url = `${req.env?.MANAGED_SERVICE_ADDRESS}${ManagedServiceRegister['tri-ve']}`;
+      req.url = basePath;
     } else if (!controlId) {
-      req.url = `${req.env?.MANAGED_SERVICE_ADDRESS}${ManagedServiceRegister[appName]}`;
+      req.url = basePath;
     } else {
-      req.url = `${req.env?.MANAGED_SERVICE_ADDRESS}${ManagedServiceRegister[appName]}${controlId}`;
+      req.url = `${basePath}${controlId}`;
     }
     return await _managedServiceCall(req, res);
   } catch (error) {
