@@ -8,7 +8,24 @@ const contactMutation = {
   submitContact: async (_, { input }, { req }) => {
     req.logger.info('createContact Function Entry:');
 
-    const contact = Contact(input);
+    const sanitized = {
+      fullName: typeof input.fullName === 'string' ? input.fullName.trim() : undefined,
+      email: typeof input.email === 'string' ? input.email.trim() : undefined,
+      purpose: typeof input.purpose === 'string' ? input.purpose : undefined,
+      message: typeof input.message === 'string' ? input.message.trim() : undefined
+    };
+
+    if (!sanitized.fullName || !sanitized.email || !sanitized.message) {
+      return errorFormater('fullName, email, and message are required', 400);
+    }
+
+    if (Array.isArray(input.attachments)) {
+      sanitized.attachments = input.attachments
+        .filter((a) => typeof a === 'string' && a.startsWith('/api/files/'))
+        .slice(0, 10);
+    }
+
+    const contact = Contact(sanitized);
 
     try {
       await contact.save();

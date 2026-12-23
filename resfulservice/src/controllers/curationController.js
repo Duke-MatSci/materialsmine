@@ -33,6 +33,7 @@ const JobsController = require('./jobs');
 const FileStorage = require('../middlewares/fileStorage');
 const FileController = require('./fileController');
 const { loadViscoelasticPropPipeline } = require('../pipelines/xml-pipeline');
+const escapeRegExp = require('../utils/escapeRegExp');
 exports.curateXlsxSpreadsheet = async (req, res, next) => {
   const { user, logger, query } = req;
   logger.info('curateXlsxSpreadsheet Function Entry:');
@@ -168,14 +169,15 @@ exports.curateXlsxSpreadsheet = async (req, res, next) => {
       const authorName = result.Control_ID?.match(/S\d+_(.*?)_\d{4}\.xml/)?.[1];
 
       const regex = new RegExp(
-        `^${citationPrefix}\\d*_S\\d*_${authorName}_${pubYear}`,
+        `^${escapeRegExp(citationPrefix)}\\d*_S\\d*_${escapeRegExp(authorName || '')}_${escapeRegExp(pubYear || '')}`,
         'i'
       );
 
+      const titleFilter = typeof requiredFields?.title === 'string' ? requiredFields.title : String(requiredFields?.title ?? '');
       const existingCuration = await CuratedSamples.findOne({
         user: user._id,
         'object.Control_ID': { $regex: regex },
-        'object.DATA_SOURCE.Citation.CommonFields.Title': requiredFields?.title
+        'object.DATA_SOURCE.Citation.CommonFields.Title': titleFilter
       });
 
       if (existingCuration) {
@@ -286,8 +288,9 @@ const validateCurationPayload = (req, xlsxFile) => {
   const { query } = req;
   let errorMessage;
   if (query?.isBaseObject) {
-    if (!req.body?.curatedjsonObject) {
-      errorMessage = 'Base Schema curation object not sent';
+    const obj = req.body?.curatedjsonObject;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || Object.keys(obj).length === 0) {
+      errorMessage = 'Base Schema curation object not sent or empty';
     }
   } else {
     if (!xlsxFile) {
@@ -337,14 +340,15 @@ async function generateControlId(requiredFields, user, datasetId) {
   try {
     let { citationType, publicationYear, author, title } = requiredFields;
 
+    if (title && typeof title !== 'string') title = String(title);
     const citationPrefix = citationType === 'lab-generated' ? 'E' : 'L';
-    publicationYear = publicationYear ?? new Date().getFullYear();
+    publicationYear = parseInt(publicationYear, 10) || new Date().getFullYear();
     const authorName = author?.length
-      ? author[0].split(/[,\s]+/)[0]
+      ? String(author[0]).split(/[,\s]+/)[0]
       : 'unknown';
 
     const regex = new RegExp(
-      `^${citationPrefix}\\d*_S\\d*_${authorName}_${publicationYear}`,
+      `^${citationPrefix}\\d*_S\\d*_${escapeRegExp(authorName)}_${publicationYear}`,
       'i'
     );
 

@@ -3,6 +3,7 @@ const { userRoles } = require('../../../../config/constant');
 const User = require('../../../models/user');
 const errorFormater = require('../../../utils/errorFormater');
 const paginator = require('../../../utils/paginator');
+const escapeRegExp = require('../../../utils/escapeRegExp');
 
 const userQuery = {
   user: async (_, { input }, { user, req, isAuthenticated }) => {
@@ -37,7 +38,7 @@ const userQuery = {
       return errorFormater('Not authenticated', 401);
     }
     try {
-      const filter = input?.displayName ? { displayName: { $regex: new RegExp(`^${input.displayName}`, 'gi') } } : {};
+      const filter = input?.displayName ? { displayName: { $regex: new RegExp(`^${escapeRegExp(input.displayName)}`, 'gi') } } : {};
       const pagination = input ? paginator(await User.countDocuments(filter), input.pageNumber, input.pageSize) : paginator(await User.countDocuments(filter));
       const data = await User.aggregate([
         { $match: filter },
