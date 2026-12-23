@@ -33,6 +33,8 @@ const httpsAgent = {
 //   return `token=${jwToken}`;
 // };
 
+const ALLOWED_KG_TYPES = new Set(['images', 'charts', 'datasets', 'sparql']);
+
 const _outboundRequest = async (req, next) => {
   const log = req.logger;
   log.info('_outboundRequest(): Function entry');
@@ -50,26 +52,28 @@ const _outboundRequest = async (req, next) => {
 
   const query = req?.query;
   const type = query?.type;
-  let url = query?.uri;
-  let altMethod;
 
-  if (!query?.uri && !type) {
+  if (!type) {
     return next(
       errorWriter(req, 'Category type is missing', '_outboundRequest', 422)
     );
   }
 
-  if (!url) {
-    url = `${req.env.KNOWLEDGE_ADDRESS}/${constant[type]}`;
-    altMethod = 'get';
+  if (!ALLOWED_KG_TYPES.has(type)) {
+    return next(
+      errorWriter(req, 'Invalid category type', '_outboundRequest', 400)
+    );
   }
 
-  if (query?.type && query.limit) {
-    url = `${url}&limit=${query.limit}`;
+  let url = `${req.env.KNOWLEDGE_ADDRESS}/${constant[type]}`;
+  const altMethod = 'get';
+
+  if (query.limit) {
+    url = `${url}&limit=${parseInt(query.limit, 10) || 20}`;
   }
 
-  if (query?.type && query.offset) {
-    url = `${url}&offset=${query.offset}`;
+  if (query.offset) {
+    url = `${url}&offset=${parseInt(query.offset, 10) || 0}`;
   }
 
   const preparedRequest = {
@@ -310,15 +314,28 @@ exports.getAllDatasets = async (req, res, next) => {
  */
 exports.getInstanceFromKnowledgeGraph = async (req, res, next) => {
   try {
+    const uri = req.query?.uri;
+    if (!uri || typeof uri !== 'string') {
+      return next(
+        errorWriter(req, 'Missing uri parameter', 'getInstanceFromKnowledgeGraph', 400)
+      );
+    }
+
+    if (!/^https?:\/\//i.test(uri)) {
+      return next(
+        errorWriter(req, 'Invalid uri parameter', 'getInstanceFromKnowledgeGraph', 400)
+      );
+    }
+
     const view = req.query?.view;
-    let url;
-    if (!view) url = `${req.env.KNOWLEDGE_ADDRESS}/about?uri=${req.query.uri}`;
-    else {
-      url = `${req.env.KNOWLEDGE_ADDRESS}/about?uri=${req.query.uri}&view=${view}`;
+    const params = { uri };
+    if (view && /^[a-zA-Z_-]+$/.test(view)) {
+      params.view = view;
     }
 
     return axios
-      .get(url, {
+      .get(`${req.env.KNOWLEDGE_ADDRESS}/about`, {
+        params,
         responseType: 'arraybuffer'
       })
       .then((response) => {
@@ -328,9 +345,9 @@ exports.getInstanceFromKnowledgeGraph = async (req, res, next) => {
         });
         res.send(response.data);
       })
-      .catch((err) => next(errorWriter(req, err, 'getAllCharts')));
+      .catch((err) => next(errorWriter(req, err, 'getInstanceFromKnowledgeGraph')));
   } catch (err) {
-    next(errorWriter(req, err, 'getAllCharts'));
+    next(errorWriter(req, err, 'getInstanceFromKnowledgeGraph'));
   }
 };
 
