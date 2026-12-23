@@ -8,16 +8,9 @@ const { curationSearchQuery } = require('../../../pipelines/curation-pipeline');
 const { CurationStateSubstitutionMap, userRoles } = require('../../../../config/constant');
 
 const xmlFinderQuery = {
-  xmlFinder: async (_, { input }, { user, req, isAuthenticated }) => {
+  xmlFinder: async (_, { input }, { req }) => {
     req.logger?.info('[xmlFinder] Function Entry');
     try {
-      if (!input) input = {};
-      if (!input.filter) input.filter = {};
-      if (!isAuthenticated) {
-        input.filter.status = 'Approved';
-      } else if (user?.roles !== userRoles.isAdmin) {
-        input.filter.visibleTo = String(user._id);
-      }
       const { xmlData, count } = await curationSearchQuery(input);
       const pagination = paginator(count, input?.pageNumber, input?.pageSize);
       return Object.assign(pagination, { xmlData });
