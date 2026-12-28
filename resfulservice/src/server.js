@@ -80,6 +80,10 @@ if (cluster.isMaster) {
   });
 
   app.use((error, req, res, next) => {
+    if (req.files?.uploadfile) {
+      const { deleteFile } = require('./utils/fileManager');
+      req.files.uploadfile.forEach(({ path }) => deleteFile(path, req));
+    }
     const status = error.statusCode || 500;
     const message = error.message;
     const data = error.data;

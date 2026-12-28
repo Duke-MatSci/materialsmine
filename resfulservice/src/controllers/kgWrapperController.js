@@ -164,7 +164,7 @@ exports.getKnowledge = async (req, res, next) => {
  * @param {*} next
  * @returns {*} response.data
  */
-const FORBIDDEN_SPARQL = /\bSERVICE\s*<[^>]*>/i;
+const FORBIDDEN_SPARQL = /\bSERVICE\s+(?:SILENT\s+)?(?:<[^>]*>|\w[\w.-]*:\w[\w.-]*|\?\w+)/i;
 const SPARQL_WRITE_OPS = /^\s*(INSERT|DELETE|LOAD|CLEAR|DROP|CREATE|COPY|MOVE|ADD)\b/im;
 
 exports.getSparql = async (req, res, next) => {
