@@ -346,11 +346,9 @@ class ElasticSearch {
     log.info('elasticsearch.search(): Function entry');
     try {
       const phrase = this.searchSanitizer(searchPhrase);
-      let url = `http://${env.ESADDRESS}/_all/_search?size=400`;
-
-      if (autosuggest) {
-        url = `http://${env.ESADDRESS}/_all/_search?size=100&pretty=true`;
-      }
+      const indices = 'articles,images,datasets,charts,samples,knowledge';
+      const size = autosuggest ? 100 : 400;
+      let url = `http://${env.ESADDRESS}/${indices}/_search?size=${size}`;
       return axios({
         method: 'get',
         url,
@@ -382,7 +380,7 @@ class ElasticSearch {
     }
   }
 
-  async loadAllCharts (req, page, size) {
+  async loadAllCharts (req, page, size, chartQuery) {
     const log = req.logger;
     log.info('elasticsearch.loadAllCharts(): Function entry');
     try {
@@ -396,10 +394,7 @@ class ElasticSearch {
         data: JSON.stringify({
           from: (page - 1) * size,
           size,
-          query: {
-            ...(req.query.chartIds && { ...req.query.chartIds }),
-            ...(!req.query.chartIds && { match_all: {} })
-          }
+          query: chartQuery || { match_all: {} }
         })
       });
     } catch (err) {

@@ -90,12 +90,8 @@ exports.getFavoriteCharts = async (req, res, next) => {
 
     // If user have favourite chart, load it from ES
     const should = chartIds.map((el) => ({ match_phrase: { identifier: el } }));
-    req.query.chartIds = {
-      bool: {
-        should
-      }
-    };
-    const resp = await elasticSearch.loadAllCharts(req, page, pageSize);
+    const chartQuery = { bool: { should } };
+    const resp = await elasticSearch.loadAllCharts(req, page, pageSize, chartQuery);
     const charts = resp?.data?.hits?.hits ?? [];
 
     const receivedChartIdsSet = new Set(

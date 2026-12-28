@@ -67,7 +67,11 @@ const fileFilter = (req, file, cb) => {
   }
 };
 
-const fileMgr = multer({ storage: fileStorage, fileFilter }).fields([
+const fileMgr = multer({
+  storage: fileStorage,
+  fileFilter,
+  limits: { fileSize: 150 * 1024 * 1024 }
+}).fields([
   { name: 'uploadfile', maxCount: 20 }
 ]);
 
