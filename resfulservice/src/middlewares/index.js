@@ -16,7 +16,10 @@ const globalMiddleWare = async (app) => {
   app.use(express.json({ limit: '500mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use((req, res, next) => logParser(log, req, next));
-  app.use(fileMgr);
+  app.use((req, res, next) => {
+    if (!req.headers.authorization) return next();
+    fileMgr(req, res, next);
+  });
   app.use(acceptedHeaders);
   app.use(getEnv);
 };
