@@ -19,6 +19,12 @@ const props = withDefaults(defineProps<Props>(), {
   id: 'YASGUI',
 });
 
+const store = useStore();
+const instance = getCurrentInstance();
+const yasgui = ref<any>(null);
+const observer = ref<MutationObserver | null>(null);
+const EVENT_HANDLER_ATTRS = /^on\w+/i;
+
 const SAFE_ENDPOINT = '/api/knowledge/sparql?isNew="true"';
 const BLOCKED_PARAMS = ['endpoint', 'requestMethod', 'headers'];
 
@@ -51,8 +57,6 @@ function stripDangerousParams() {
   }
 }
 
-const EVENT_HANDLER_ATTRS = /^on\w+/i;
-
 function sanitizeYasrOutput(container: Element) {
   const elements = container.querySelectorAll('*');
   elements.forEach((el) => {
@@ -64,19 +68,18 @@ function sanitizeYasrOutput(container: Element) {
     }
     if (el.tagName === 'A') {
       const href = el.getAttribute('href') || '';
-      if (href.includes("'") || href.includes('"') || href.includes('<') ||
-          /^javascript:/i.test(href)) {
+      if (
+        href.includes("'") ||
+        href.includes('"') ||
+        href.includes('<') ||
+        /^javascript:/i.test(href)
+      ) {
         el.setAttribute('href', '#');
         el.textContent = href;
       }
     }
   });
 }
-
-const store = useStore();
-const instance = getCurrentInstance();
-const yasgui = ref<any>(null);
-const observer = ref<MutationObserver | null>(null);
 
 onMounted(() => {
   stripDangerousParams();
@@ -101,8 +104,10 @@ onMounted(() => {
     if (persistedConfig?.requestConfig?.endpoint !== SAFE_ENDPOINT) {
       persistedConfig.requestConfig.endpoint = SAFE_ENDPOINT;
     }
-    if (persistedConfig?.requestConfig?.headers &&
-        typeof persistedConfig.requestConfig.headers !== 'function') {
+    if (
+      persistedConfig?.requestConfig?.headers &&
+      typeof persistedConfig.requestConfig.headers !== 'function'
+    ) {
       delete persistedConfig.requestConfig.headers;
     }
   }
