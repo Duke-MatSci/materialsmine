@@ -9,6 +9,7 @@ module.exports = defineConfig({
     host: '0.0.0.0',
     port: 8080,
     allowedHosts: 'all',
+    historyApiFallback: true,
     client: {
       webSocketURL: 'auto://0.0.0.0:0/ws',
     },

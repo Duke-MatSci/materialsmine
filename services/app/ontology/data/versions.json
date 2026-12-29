@@ -1,0 +1,14 @@
+[
+  {
+    "version": "1.0",
+    "description": "Archived",
+    "released": "2023-06-14T00:00:00Z",
+    "uploaded": "2023-06-14T00:00:00Z"
+  },
+  {
+    "version": "1.1",
+    "description": "Parsed, Indexed, Metrics, Annotator, Error Diff",
+    "released": "2024-07-17T00:00:00Z",
+    "uploaded": "2024-07-17T00:00:00Z"
+  }
+]

@@ -2,9 +2,9 @@ from flask import Blueprint, request, jsonify,  Response, current_app as app
 import requests
 from pyshacl import validate as shacl_validate
 import json
+import os
 import datetime
 from app.utils.util import token_required, request_logger, log_errors
-from app.ontology.github_flow import get_commit_dates, download_file
 from app.ontology.helpers.extract import details_from_turtle
 from app.ontology.cache_service import check_cache, save_to_cache
 from app.ontology.helpers.validation import DEFAULT_ONTOLOGY_LINK, FREQ_UNITS, _build_shapes_graph, _load_graph_from_text_or_link, _detect_mm_base_iri, _serialize_shacl_results, _collect_resolvable_urls, _head_check
@@ -12,7 +12,16 @@ from app.ontology.helpers.crud import push_to_fuseki, list_named_graphs, upsert_
 from app.ontology.helpers import qudt_units, sio_migration
 from app.ontology.helpers.materialize import materialize_all_types, materialize_nanopub_types, cleanup_inferred_types, get_materialize_status
 
+_VERSIONS_FILE = os.path.join(os.path.dirname(__file__), "data", "versions.json")
+
 ontology = Blueprint("ontology", __name__, url_prefix="/ontology")
+
+
+def _load_versions():
+    if os.path.isfile(_VERSIONS_FILE):
+        with open(_VERSIONS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return []
 
 @ontology.route('/extract/', methods=['GET'])
 @log_errors
@@ -30,30 +39,17 @@ def get_data_from_file(request_id):
             response = create_response(request_id, cached_data, start_time)
             return response
         
-        # If cache is not found or empty, proceed with the existing logic
-        if download_file(app):
-            submission_details = get_commit_dates(app)
-            metrics, ontology_info, turtle_data, properties = details_from_turtle(app)
-        
-            # Constructing the data dictionary
-            data = construct_data_dictionary(metrics, ontology_info, submission_details, turtle_data, properties)
+        # Parse the bundled ontology file directly
+        metrics, ontology_info, turtle_data, properties = details_from_turtle(app)
 
-            # Save the constructed data to cache
-            save_to_cache(app, data)
+        submission_details = _load_versions()
 
-            response = create_response(request_id, data, start_time)
+        data = construct_data_dictionary(metrics, ontology_info, submission_details, turtle_data, properties)
 
-            return response
-        else:
-            # If download from GitHub fails, serve outdated cache if available
-            app.logger.error("Failed to download file from GitHub. Serving from existing cache if available.")
-            cached_data = check_cache(app, serve_out_dated=True)  # Check cache again (for fallback)
-            if cached_data:
-                app.logger.info("Serving outdated cached data as fallback.")
-                response = create_response(request_id, cached_data, start_time)
-                return response
-            else:
-                return jsonify({'message': "Failed to download file from GitHub and no cache available."}), 500
+        save_to_cache(app, data)
+
+        response = create_response(request_id, data, start_time)
+        return response
 
     except ValueError as ve:
         app.logger.error(f"ValueError: {str(ve)}", exc_info=True)

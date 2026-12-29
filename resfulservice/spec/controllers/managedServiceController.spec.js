@@ -110,5 +110,54 @@ describe('Manage Service Controller Unit Tests:', function () {
       await manageServiceRequest(req, res, nextSpy);
       sinon.assert.calledOnce(nextSpy);
     });
+
+    it('should allow unauthenticated GET requests to ontology', async () => {
+      req.params = { appName: 'ontology' };
+      req.method = 'GET';
+      req.user = undefined;
+      sinon.stub(latency, 'latencyCalculator').returns(true);
+      sinon.stub(axios, 'request').returns(dynafitSuccessResponse);
+      sinon.stub(jwt, 'sign').returns('test-token');
+      const result = await manageServiceRequest(req, res, next);
+      expect(result).to.not.have.property('message', 'Not authenticated');
+    });
+
+    it('should block unauthenticated POST requests to ontology', async () => {
+      req.params = { appName: 'ontology' };
+      req.method = 'POST';
+      req.user = undefined;
+      sinon.stub(latency, 'latencyCalculator').returns(true);
+      const result = await manageServiceRequest(req, res, next);
+      expect(result).to.have.property('message', 'Not authenticated');
+    });
+
+    it('should block non-admin POST requests to ontology', async () => {
+      req.params = { appName: 'ontology' };
+      req.method = 'POST';
+      req.user = { roles: 'member' };
+      sinon.stub(latency, 'latencyCalculator').returns(true);
+      const result = await manageServiceRequest(req, res, next);
+      expect(result).to.have.property('message', 'Admin access required');
+    });
+
+    it('should allow controlId with apostrophe', async () => {
+      req.params = { appName: "ontology/L261_S6_O'Reilly_2015" };
+      req.method = 'GET';
+      req.user = undefined;
+      sinon.stub(latency, 'latencyCalculator').returns(true);
+      sinon.stub(axios, 'request').returns(dynafitSuccessResponse);
+      sinon.stub(jwt, 'sign').returns('test-token');
+      const result = await manageServiceRequest(req, res, next);
+      expect(result).to.not.have.property('message', 'Invalid resource identifier');
+    });
+
+    it('should reject controlId with invalid characters', async () => {
+      req.params = { appName: 'ontology/test<script>' };
+      req.method = 'GET';
+      req.user = undefined;
+      sinon.stub(latency, 'latencyCalculator').returns(true);
+      const result = await manageServiceRequest(req, res, next);
+      expect(result).to.have.property('message', 'Invalid resource identifier');
+    });
   });
 });

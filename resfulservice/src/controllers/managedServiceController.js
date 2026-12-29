@@ -10,7 +10,6 @@ const {
 } = require('../../config/constant');
 
 const ADMIN_ONLY_SERVICES = new Set([
-  'ontology',
   'validate-ontology',
   'inference-status',
   'delete-nanopub'
@@ -21,7 +20,6 @@ const latency = require('../middlewares/latencyTimer');
 const CuratedSamples = require('../models/curatedSamples');
 const { loadViscoelasticPropPipeline } = require('../pipelines/xml-pipeline');
 const path = require('path');
-// const xmlData = require('../models/xmlData');
 
 /**
  * getDynamfitChartData - Retrieves dynamfit chart data
@@ -49,7 +47,9 @@ exports.manageServiceRequest = async (req, res, next) => {
       );
     }
 
-    if (ADMIN_ONLY_SERVICES.has(appName)) {
+    const isAdminOnly = ADMIN_ONLY_SERVICES.has(appName) ||
+      (appName === 'ontology' && req.method !== 'GET');
+    if (isAdminOnly) {
       if (!req.user) {
         return next(
           errorWriter(req, 'Not authenticated', 'manageServiceRequest', 401)
@@ -68,7 +68,7 @@ exports.manageServiceRequest = async (req, res, next) => {
       );
     }
 
-    if (controlId && !/^[a-zA-Z0-9_-]+$/.test(controlId)) {
+    if (controlId && !/^[a-zA-Z0-9_'-]+$/.test(controlId)) {
       return next(
         errorWriter(req, 'Invalid resource identifier', 'manageServiceRequest', 400)
       );

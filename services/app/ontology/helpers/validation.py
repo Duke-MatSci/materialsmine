@@ -144,7 +144,7 @@ mm:Binary2DGeometryShape a sh:NodeShape ;
   sh:property [
     sh:path sio:SIO_000300 ;
     sh:datatype xsd:string ;
-    sh:pattern "^[01\\\\s]+$" ;      # <-- \s must be \\s in Turtle, so \\\\s in Python
+    sh:pattern "^[01\\\\s]+$" ;
     sh:minLength 1 ;
     sh:maxCount 1 ;
     sh:message "Binary2DGeometry must have a 0/1 string (optionally spaced) as its value." ;
@@ -155,7 +155,7 @@ mm:CondensedBinary2DGeometryShape a sh:NodeShape ;
   sh:property [
     sh:path sio:SIO_000300 ;
     sh:datatype xsd:string ;
-    sh:pattern "^[01\\\\s]+$" ;      # <-- same here
+    sh:pattern "^[01\\\\s]+$" ;
     sh:minLength 1 ;
     sh:maxCount 1 ;
     sh:message "CondensedBinary2DGeometry must have a 0/1 string value." ;
@@ -185,7 +185,7 @@ mm:PersonShape a sh:NodeShape ;
   ] ;
   sh:property [
     sh:path <http://schema.org/sameAs> ; sh:nodeKind sh:IRI ;
-    sh:pattern "^https://orcid\\\\.org/\\\\d{{4}}-\\\\d{{4}}-\\\\d{{4}}-\\\\d{{3}}[0-9X]$" ;  # <-- \\.
+    sh:pattern "^https://orcid\\\\.org/\\\\d{{4}}-\\\\d{{4}}-\\\\d{{4}}-\\\\d{{3}}[0-9X]$" ;
     sh:flags "i" ;
     sh:message "schema:sameAs should be a valid ORCID URL." ;
   ] .

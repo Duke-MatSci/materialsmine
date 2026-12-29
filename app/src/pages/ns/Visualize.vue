@@ -67,21 +67,7 @@
       </div>
       <template v-else>
         <div v-if="elements.length">
-          <cytoscape
-            ref="cyRef"
-            :key="key"
-            :config="config"
-            :preConfig="preConfig"
-            :afterCreated="afterCreated"
-          >
-            <cy-element
-              v-for="def in elements"
-              :key="`${def.data.id}`"
-              :definition="def"
-              @click="selectNode($event, def.data)"
-              @selected="selectNode($event, def.data)"
-            />
-          </cytoscape>
+          <div ref="cyContainer" style="width: 100%; min-height: calc(100vh - 200px);"></div>
         </div>
         <div v-else class="md-empty-state">
           <div class="md-empty-state-container">
@@ -95,14 +81,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useStore } from 'vuex'
 import Spinner from '@/components/Spinner.vue'
+import cytoscape from 'cytoscape'
 import fcose from 'cytoscape-fcose'
 import dagre from 'cytoscape-dagre'
 
 import { styleObj, fcoseLayout, modifiedLayout } from '@/pages/ns/cytoscape'
+
+cytoscape.use(fcose)
+cytoscape.use(dagre)
 
 interface NodeData {
   id: string
@@ -136,13 +126,10 @@ const loading = ref(true)
 const showCard = ref(false)
 const elements = ref<ElementDefinition[]>([])
 const uniqueInd = ref(1)
-const config = ref({ ...styleObj })
 const currentNodeData = ref<NodeData>({} as NodeData)
 const showNodeAncestry = ref(false)
-const cy = ref<any>(null)
-const layoutOptions = ref({ ...modifiedLayout })
-const key = ref(true)
-const cyRef = ref<any>(null)
+const cyInstance = ref<any>(null)
+const cyContainer = ref<HTMLElement | null>(null)
 
 const classes = computed(() => store.getters['ns/getClasses'])
 const currentClass = computed(() => store.getters['ns/getCurrentClass'])
@@ -158,17 +145,20 @@ const currentClassLink = computed(() => {
   return `/ns/${param}`
 })
 
-const layout = computed(() => fcose)
-
-const preConfig = (cytoscape: any) => {
-  cytoscape.use(layout.value)
-  cy.value = cytoscape
-}
-
-const afterCreated = (cyInstance: any) => {
-  cyInstance.add(elements.value)
-    .layout({ ...fcoseLayout })
-    .run()
+const initCytoscape = () => {
+  if (cyInstance.value) {
+    cyInstance.value.destroy()
+  }
+  if (!cyContainer.value) return
+  cyInstance.value = cytoscape({
+    container: cyContainer.value,
+    elements: elements.value,
+    style: styleObj.style,
+    layout: { ...fcoseLayout }
+  })
+  cyInstance.value.on('tap', 'node', (event: any) => {
+    selectNode(event, event.target.data())
+  })
 }
 
 const queryClass = (bool: boolean) => {
@@ -202,13 +192,12 @@ const formatClassData = async () => {
   const result = createNode(arr)
   elements.value = [...result]
 
-  setTimeout(async () => {
-    loading.value = false
-    await nextTick()
-    if (route.query?.class) {
-      loadSingleNode(route.query.class as string)
-    }
-  }, 300)
+  loading.value = false
+  await nextTick()
+  initCytoscape()
+  if (route.query?.class) {
+    loadSingleNode(route.query.class as string)
+  }
 }
 
 const createNode = (arr: ClassData[], nodeSize = 160, ancestors: string[] = []): ElementDefinition[] => {
@@ -306,82 +295,65 @@ const traceDescendants = (arr: ClassData[] | null = null): ElementDefinition[] |
   return child
 }
 
-const isolateNodes = async (nodes: ElementDefinition[] = []) => {
+const isolateNodes = (nodes: ElementDefinition[] = []) => {
   showNodeAncestry.value = true
-  const cyInstance = await cyRef.value?.cy
-
-  if (!cyInstance || !nodes.length) return
+  const cy = cyInstance.value
+  if (!cy || !nodes.length) return
 
   const selectedNodes = []
   for (let i = 0; i < nodes.length; i++) {
-    const element = cyInstance.getElementById(nodes[i].data.id)
+    const element = cy.getElementById(nodes[i].data.id)
     selectedNodes.push(element)
   }
 
-  // Get all the nodes connected to the selected node
-  const relatedNodes = await cyInstance.collection(selectedNodes) // Includes the selected node and its connected nodes
-  // Remove all elements from the graph
-  cyInstance.remove(cyInstance.elements())
-
-  // Add selected elements to the graph
-  cyInstance.add(relatedNodes)
-
-  // Apply the new layout
-  cy.value.use(dagre)
-  cyInstance.layout(layoutOptions.value).run()
-
-  // Optionally, adjust the viewport to fit the isolated nodes
-  cyInstance.fit(relatedNodes, 30) // Adjust the zoom level as needed
+  const relatedNodes = cy.collection(selectedNodes)
+  cy.remove(cy.elements())
+  cy.add(relatedNodes)
+  cy.layout({ ...modifiedLayout }).run()
+  cy.fit(relatedNodes, 30)
 }
 
-const reset = async () => {
-  const cyInstance = await cyRef.value?.cy
-  if (cyInstance) {
-    // Remove all displayed elements
-    cyInstance.remove(cyInstance.elements())
-
-    // Add default elements
-    cyInstance.add(elements.value)
-
-    // Use default layout
-    cyInstance.layout({ ...fcoseLayout }).run()
+const reset = () => {
+  const cy = cyInstance.value
+  if (cy) {
+    cy.remove(cy.elements())
+    cy.add(elements.value)
+    cy.layout({ ...fcoseLayout }).run()
   }
-  // Hide card and reset data
   hideCard()
   currentNodeData.value = {} as NodeData
   showNodeAncestry.value = false
 }
 
-const goTo = (id: string) => {
-  const path = `/ns/${id.split('/').pop()?.split('#').pop()}`
-  router.push(path)
-}
-
-const loadSingleNode = async (id: string) => {
-  const cyInstance = await cyRef.value?.cy
-  if (!cyInstance) return
+const loadSingleNode = (id: string) => {
+  const cy = cyInstance.value
+  if (!cy) return
   if (id === 'Thing') {
     return queryClass(false)
   }
 
-  const elem = cyInstance.getElementById(id)
-  await elem.emit('click')
-  await elem.select()
-  traceAncestry()
-}
-
-const loadPageContent = async () => {
-  setTimeout(async () => {
-    loading.value = false
-    await nextTick()
-    if (route.query?.class) {
-      loadSingleNode(route.query.class as string)
-    }
-  }, 300)
+  const elem = cy.getElementById(id)
+  if (elem.length) {
+    selectNode({ target: elem }, elem.data())
+    traceAncestry()
+  }
 }
 
 onMounted(async () => {
   await formatClassData()
+})
+
+onBeforeUnmount(() => {
+  if (cyInstance.value) {
+    cyInstance.value.destroy()
+    cyInstance.value = null
+  }
+})
+
+watch(classes, async (newClasses) => {
+  if (newClasses?.length && !elements.value.length) {
+    await formatClassData()
+  }
 })
 
 watch(() => route.query, (newValue) => {

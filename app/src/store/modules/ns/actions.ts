@@ -58,20 +58,20 @@ export default {
     const searchArray = (arr: any[], query: string, exactMatch = false) => {
       let result: any[] = [];
       const queryLower = query.toLowerCase();
-      const regex = new RegExp(query, 'i'); // Case-insensitive regex for partial matching
+      const regex = new RegExp(query, 'i');
 
       for (let i = 0; i < arr.length; i++) {
         const element = arr[i];
         const elementID = element.ID.split('/').pop().split('#').pop().toLowerCase();
+        const prefName = (element['Preferred Name'] || '').toLowerCase();
 
-        // Check for exact match or partial match based on the third argument
         if (exactMatch) {
           if (elementID === queryLower) {
-            return element; // Return the found element immediately for exact match
+            return element;
           }
         } else {
-          if (elementID.search(regex) !== -1) {
-            result.push(element); // Push matching element to the result for partial match
+          if (elementID.search(regex) !== -1 || prefName.search(regex) !== -1) {
+            result.push(element);
           }
         }
 

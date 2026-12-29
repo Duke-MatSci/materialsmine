@@ -1,10 +1,12 @@
 from flask import Flask, Blueprint, Response, jsonify, request
+import os
 import requests
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from ruamel.yaml import YAML
 from .yaml_utils import validate_control_id
 
+API_URL = os.environ.get('API_URL', 'http://restful:3001')
 
 # Create a Blueprint named 'yaml_converter' with a URL prefix '/yaml_converter'
 yaml_converter = Blueprint("yaml_converter", __name__, url_prefix="/yaml_converter")
@@ -14,14 +16,7 @@ yaml_converter = Blueprint("yaml_converter", __name__, url_prefix="/yaml_convert
 @yaml_converter.route("/<string:control_id>", methods=["GET"])
 def fetch_xml(control_id):
 
-    # Check for query parameters to determine which external URL to use
-    # Default to 'qa.materialsmine.org', but allow switching to 'materialsmine.org'
-    use_production = request.args.get('production', 'false').lower() == 'true'
-
-    if use_production:
-        external_url = f"https://materialsmine.org/api/xml/{control_id}?format=xml"
-    else:
-        external_url = f"https://qa.materialsmine.org/api/xml/{control_id}?format=xml"
+    external_url = f"{API_URL}/xml/{control_id}?format=xml"
 
     try:
         is_valid, validation_msg = validate_control_id(control_id)
