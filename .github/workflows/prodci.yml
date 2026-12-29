@@ -127,6 +127,33 @@ jobs:
         run: npx semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Update ontology versions.json
+        if: steps.version.outputs.nextVer != ''
+        run: |
+          if git diff HEAD~1 --name-only | grep -q 'services/app/ontology/data/mm.ttl'; then
+            VERSIONS_FILE=services/app/ontology/data/versions.json
+            NEXT_VER="${{ steps.version.outputs.nextVer }}"
+            DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            node -e "
+              const fs = require('fs');
+              const versions = JSON.parse(fs.readFileSync('$VERSIONS_FILE', 'utf8'));
+              versions.push({
+                version: '$NEXT_VER',
+                description: 'Parsed, Indexed, Metrics, Annotator, Error Diff',
+                released: '$DATE',
+                uploaded: '$DATE'
+              });
+              versions.forEach((v, i) => {
+                if (i < versions.length - 1) v.description = 'Archived';
+              });
+              fs.writeFileSync('$VERSIONS_FILE', JSON.stringify(versions, null, 2) + '\n');
+            "
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add "$VERSIONS_FILE"
+            git commit -m "chore: update ontology versions.json for $NEXT_VER"
+            git push
+          fi
     outputs:
       version_output: ${{ steps.version.outputs.nextVer }}
   buildFrontendApp:

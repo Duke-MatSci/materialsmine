@@ -159,10 +159,12 @@ const adjustHeader = () => {
 };
 
 const findQuery = async (query: string | string[]) => {
+  const q = Array.isArray(query) ? query.join('/') : query;
+  if (!q) return;
   searchLoading.value = true;
   store.commit('ns/clearCurrentClass');
   await nextTick();
-  store.dispatch('ns/searchNSData', { query, singleResult: true });
+  store.dispatch('ns/searchNSData', { query: q, singleResult: true });
   if (searchResult.value) {
     store.commit('ns/setSelectedId', searchResult.value.ID);
   }

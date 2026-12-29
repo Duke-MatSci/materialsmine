@@ -230,10 +230,11 @@ def calculate_additional_statistics(stats, classes, class_children_count, classe
 
 def details_from_turtle(app):
     app.logger.info('[details_from_turtle]: Extract Details from the turtle file')
-    turtle_file = "/usr/src/files/mgs_materialsmine.ttl"
+    bundled_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "mm.ttl")
+    turtle_file = bundled_file if os.path.isfile(bundled_file) else "/usr/src/files/mgs_materialsmine.ttl"
 
     if not os.path.isfile(turtle_file):
-        raise FileNotFoundError(f"The file {turtle_file} does not exist in the current directory.")
+        raise FileNotFoundError(f"The ontology file does not exist at {turtle_file}.")
 
     # Load the Turtle file
     g = Graph()
