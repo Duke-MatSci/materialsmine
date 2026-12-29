@@ -784,11 +784,11 @@ exports.getCurationXml = async (req, res, next) => {
     const [curatedSample, xmlData] = await Promise.all([
       CuratedSamples.findOne({
         'object.Control_ID': { $regex: regex },
-        entityState: 'Approved'
+        curationState: { $in: ['Review', 'Completed'] }
       }, null, { lean: true }),
       XmlData.findOne({
         title: { $regex: regex },
-        entityState: 'IngestSuccess'
+        curateState: { $in: ['Review', 'Completed'] }
       }, null, { lean: true })
     ]);
 

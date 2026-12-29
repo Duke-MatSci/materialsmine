@@ -1,6 +1,8 @@
 from flask import Flask, Blueprint, Response, jsonify
+import os
 import requests
 
+API_URL = os.environ.get('API_URL', 'http://restful:3001')
 
 # Create a Blueprint named 'yaml_converter' with a URL prefix '/yaml_converter'
 yaml_converter = Blueprint("yaml_converter", __name__, url_prefix="/yaml_converter")
@@ -10,8 +12,7 @@ yaml_converter = Blueprint("yaml_converter", __name__, url_prefix="/yaml_convert
 @yaml_converter.route("/fetch_xml/<string:control_id>", methods=["GET"])
 def fetch_xml(control_id):
 
-    # Construct the external URL using the provided control_id
-    external_url = f"https://qa.materialsmine.org/api/xml/{control_id}?format=xml"
+    external_url = f"{API_URL}/xml/{control_id}?format=xml"
     
     try:
         # Send a GET request to the external URL
